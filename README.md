@@ -1,24 +1,44 @@
-# Tech-Music
+<p align="center">
+  <img src="icons/harbour-tech-music-512.png" alt="Tech-Music Icon" width="128" />
+</p>
 
-Standalone OLED-first Sailfish OS Music Client powered by Tech-Web's Chromium Ozone-Wayland engine, featuring a real-time **Audiophile DSP & Vibe Shifter** audio processor and unified **Sailfish OS Settings → System → TechApps** integration.
+<h1 align="center">Tech-Music</h1>
+
+<p align="center">
+  <strong>Standalone OLED Sailfish OS Music Client with Audiophile DSP &amp; Vibe Shifter</strong><br/>
+  Frameless Kiosk Wayland Shell &bull; 5-Band Parametric EQ &bull; Vibe Shifter &bull; Sleep Fade-Out &bull; Unified TechApps System Settings
+</p>
+
+---
+
+## Overview
+
+**Tech-Music** (`harbour-tech-music`) is a standalone, OLED-first music client for Sailfish OS powered by **Tech-Web**'s sandboxed Chromium Ozone-Wayland runtime. It delivers a frameless mobile player shell with zero desktop chrome, zero *"Press Esc to exit full screen"* overlays, a real-time **Audiophile DSP & Vibe Shifter** audio engine, and seamless integration into Sailfish OS System Settings via **TechApps**.
 
 ## Key Features
 
-- **Frameless Native OLED Shell (`--kiosk` Wayland Compositor):** Zero desktop chrome, zero *"Press Esc to exit full screen"* overlay, 1:1 touch coordinate scaling, and a 5-tab OLED bottom bar (*Home • Explore • Library • Search • DSP*).
+- **Frameless Native OLED Shell (`--kiosk` Wayland Compositor):** Eliminates Chromium's *"Press Esc to exit full screen"* bubble (double-layered with Wayland subsurface toast filtering), maps touch coordinates 1:1, and provides a 5-tab OLED bottom navigation bar (*Home • Explore • Library • Search • DSP*).
 - **Audiophile DSP & Vibe Shifter (`dsp.js`):**
   - Real-time 5-band parametric equalizer (`60 Hz`, `230 Hz`, `910 Hz`, `3.6 kHz`, `14 kHz`) with 7 presets (*Flat*, *Deep Bass*, *Vocal Crystal*, *Club*, *Acoustic*, *Late Night*, *Lo-Fi Vinyl*) and dynamic anti-clipping headroom.
-  - **Vibe Shifter:** *Normal*, *Slowed + Reverb (0.85x)*, *Nightcore (1.20x)*, *Spatial 3D Hall* (Haas stereo widener + procedural concert hall convolver), and *Lo-Fi Tape (0.94x)*.
-  - Loudness normalizer / soft-limiter (`DynamicsCompressorNode`).
+  - **Vibe Shifter:** Switch live between *Normal*, *Slowed + Reverb (0.85x)*, *Nightcore (1.20x)*, *Spatial 3D Hall* (Haas stereo widener + procedural concert hall convolver), and *Lo-Fi Tape (0.94x)*.
+  - Loudness normalizer and peak soft-limiter (`DynamicsCompressorNode`).
   - Sleep Timer (`15 / 30 / 45 / 60 min`) with smooth 10-second audio fade-out.
   - Audio-Only OLED battery saver mode, automatic dismissal of idle *"Continue watching?"* prompts, and automatic ad skipping.
-- **Unified Sailfish OS Settings (`Settings → System → TechApps`):** Automatically installs the pluggable TechApps System Settings hub (with custom Silica microchip icon) and registers Tech-Music's live-synced settings plugin. Other Tech suite apps (*Tech-Web*, *Tech-Calendar*, etc.) plug into the same hub automatically.
-- **Adaptive Performance:** Reads GPU profile with automatic crash recovery (`accelerated → safe_gles → software`), RAM-aware V8 heap sizing, and automatic MV3 Service Worker cache invalidation.
+- **Adaptive Performance:** Reads the device GPU profile with automatic crash recovery (`accelerated → safe_gles → software`), RAM-aware V8 heap sizing, atomic keyboard Enter submission, Backspace hold-to-repeat, and automatic MV3 Service Worker cache invalidation.
+
+## Unified Sailfish OS Settings (`Settings → System → TechApps`)
+
+All apps in the Tech suite share a single, modular Sailfish OS System Settings hub (**Settings → System → TechApps**) featuring a custom Ambience-aware Silica microchip and circuit-trace icon — avoiding separate cluttered settings entries for every app.
+
+- **Installed automatically with any Tech app:** Regardless of which Tech suite application you install first (**Tech-Music**, **Tech-Web**, **Tech-Calendar**, or future Tech apps), the installer automatically deploys the shared **TechApps** System Settings hub (`HUB_VERSION`-guarded so older packages never downgrade a newer hub).
+- **Automatic plug-in registration:** Each Tech app registers its own drop-in manifest and dedicated Silica settings page inside `/usr/share/techapps-settings/apps.d/`. Every subsequent Tech app you install plugs straight into the same **TechApps** hub automatically.
+- **Live DSP synchronization:** Changes made inside **Settings → System → TechApps → Tech-Music** apply live to a running Tech-Music session without restarting playback.
 
 ## Installation
 
 Requires **Tech-Web** Chromium engine installed on your Sailfish OS device.
 
-```sh
+```bash
 # Directly on phone
 devel-su ./install.sh
 
@@ -26,6 +46,10 @@ devel-su ./install.sh
 ./install.sh root@192.168.100.121
 ```
 
+## Built with AI & Vibe Coding
+
+**Tech-Music** is built collaboratively through human-guided vibe coding with **Antigravity (Google DeepMind)** and tested directly on real Sailfish OS hardware.
+
 ## License
 
-GPL-3.0-or-later
+Licensed under **GPL-3.0-or-later** — see [`LICENSE`](LICENSE).
