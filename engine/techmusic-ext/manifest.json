@@ -1,0 +1,42 @@
+{
+  "manifest_version": 3,
+  "name": "Tech-Music Shell Bridge & Audiophile DSP",
+  "version": "0.2.0",
+  "description": "Native music app shell bridge, Audiophile Web Audio DSP & Vibe Shifter, OLED layout polish, and touch input helper for Tech-Music on Sailfish OS.",
+  "permissions": [
+    "tabs",
+    "alarms",
+    "declarativeNetRequest"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "<all_urls>"
+  ],
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "techmusic_adblock",
+        "enabled": true,
+        "path": "rules_adblock.json"
+      }
+    ]
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://music.youtube.com/*"],
+      "css": ["music-polish.css"],
+      "js": ["dsp.js"],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_idle",
+      "all_frames": true
+    }
+  ]
+}

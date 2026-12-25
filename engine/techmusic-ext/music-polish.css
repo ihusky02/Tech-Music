@@ -1,0 +1,43 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Tech-Music OLED Native Layout Polish + Audio-Only Battery Saver */
+
+html, body {
+  background-color: #030303 !important;
+  overscroll-behavior-y: contain !important;
+}
+
+/* Hide Android/PlayStore "Open App" / "Otwórz aplikację" upsell pills and banners */
+.open-app-button,
+ytm-open-app-button,
+ytmusic-open-app-button-renderer,
+a[href*="play.google.com"],
+button[aria-label*="Otwórz aplikację"],
+button[aria-label*="Open app"],
+ytmusic-mealbar-promo-renderer,
+.mobile-banner-renderer {
+  display: none !important;
+}
+
+/* Hide redundant web bottom pivot bar so our native QML OLED bar owns the thumb zone cleanly */
+ytm-pivot-bar-renderer,
+#pivot-bar {
+  display: none !important;
+}
+
+/* Give mini-player clean breathing room right above our native QML tab bar */
+ytmusic-player-bar,
+.player-bar {
+  bottom: 0 !important;
+}
+
+/* Audio-Only Battery Saver mode: suppress heavy video surface compositing while preserving album art & audio */
+html.tm-audio-only video.html5-main-video,
+html.tm-audio-only .html5-video-container {
+  opacity: 0.001 !important;
+  pointer-events: none !important;
+}
+
+html.tm-audio-only ytmusic-player[player-ui-state="PLAYER_PAGE_OPEN"] #song-video,
+html.tm-audio-only ytmusic-player #av-id {
+  background: radial-gradient(circle at 50% 45%, #121829 0%, #030303 78%) !important;
+}

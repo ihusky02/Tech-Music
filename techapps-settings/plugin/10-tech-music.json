@@ -1,0 +1,11 @@
+{
+    "id": "tech-music",
+    "order": 10,
+    "name": "Tech-Music",
+    "package": "harbour-tech-music",
+    "accent": "#ff2a55",
+    "page": "TechMusicSettingsPage.qml",
+    "helper": "techmusic_settings_helper",
+    "summary_fn": "get_summary",
+    "defaultSummary": "Audiophile DSP & Vibe Shifter"
+}

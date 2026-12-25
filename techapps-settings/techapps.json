@@ -1,0 +1,14 @@
+{
+    "entries": [
+        {
+            "path": "system_settings/system/techapps",
+            "title": "TechApps",
+            "type": "page",
+            "icon": "image://theme/icon-m-techapps",
+            "order": 480,
+            "params": {
+                "source": "/usr/share/techapps-settings/TechAppsSettings.qml"
+            }
+        }
+    ]
+}

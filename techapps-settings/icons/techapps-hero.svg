@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1324"/>
+      <stop offset="100%" stop-color="#170d26"/>
+    </linearGradient>
+    <linearGradient id="neon" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#00e5ff"/>
+      <stop offset="55%" stop-color="#4d7cff"/>
+      <stop offset="100%" stop-color="#ff2a55"/>
+    </linearGradient>
+    <linearGradient id="die" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#112240"/>
+      <stop offset="100%" stop-color="#221232"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded Squircle Backdrop -->
+  <rect x="10" y="10" width="236" height="236" rx="54" ry="54" fill="url(#bg)" stroke="url(#neon)" stroke-width="4" stroke-opacity="0.65"/>
+
+  <!-- Logic Circuit Traces -->
+  <g fill="none" stroke="url(#neon)" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M94 76 V50 L78 34"/>
+    <path d="M128 76 V34"/>
+    <path d="M162 76 V50 L178 34"/>
+
+    <path d="M94 180 V206 L78 222"/>
+    <path d="M128 180 V222"/>
+    <path d="M162 180 V206 L178 222"/>
+
+    <path d="M76 94 H50 L34 78"/>
+    <path d="M76 128 H34"/>
+    <path d="M76 162 H50 L34 178"/>
+
+    <path d="M180 94 H206 L222 78"/>
+    <path d="M180 128 H222"/>
+    <path d="M180 162 H206 L222 178"/>
+  </g>
+
+  <!-- CPU Outer Shell -->
+  <rect x="74" y="74" width="108" height="108" rx="22" ry="22" fill="url(#die)" stroke="url(#neon)" stroke-width="8"/>
+
+  <!-- Inner Silicon Core -->
+  <rect x="94" y="94" width="68" height="68" rx="12" ry="12" fill="#09101d" stroke="#00e5ff" stroke-opacity="0.45" stroke-width="3"/>
+
+  <!-- Stylized Logic "T" Core -->
+  <path d="M107 112 H149 M128 112 V148" fill="none" stroke="#ffffff" stroke-width="9" stroke-linecap="round"/>
+
+  <!-- Glowing Nodes / Pads -->
+  <g fill="#00e5ff">
+    <circle cx="78" cy="34" r="7"/>
+    <circle cx="128" cy="34" r="7"/>
+    <circle cx="178" cy="34" r="7"/>
+    <circle cx="34" cy="78" r="7"/>
+    <circle cx="34" cy="128" r="7"/>
+    <circle cx="34" cy="178" r="7"/>
+    <circle cx="108" cy="144" r="5"/>
+  </g>
+  <g fill="#ff2a55">
+    <circle cx="78" cy="222" r="7"/>
+    <circle cx="128" cy="222" r="7"/>
+    <circle cx="178" cy="222" r="7"/>
+    <circle cx="222" cy="78" r="7"/>
+    <circle cx="222" cy="128" r="7"/>
+    <circle cx="222" cy="178" r="7"/>
+    <circle cx="148" cy="144" r="5"/>
+  </g>
+</svg>

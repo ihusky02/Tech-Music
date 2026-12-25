@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Tech-Music
+Comment=Native Sailfish OS Music Client powered by Tech-Web engine
+Icon=harbour-tech-music
+Exec=/usr/share/harbour-tech-music/engine/techmusic-launch.sh
+X-Nemo-Application-Type=no-invoker
+X-Nemo-Single-Instance=no
+Categories=AudioVideo;Audio;Music;Player;
+
+[X-Sailjail]
+Sandboxing=Disabled

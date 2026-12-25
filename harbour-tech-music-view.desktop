@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Tech-Music
+Icon=harbour-tech-music
+Exec=/usr/bin/harbour-tech-music-view
+NoDisplay=true
+
+[X-Sailjail]
+Sandboxing=Disabled

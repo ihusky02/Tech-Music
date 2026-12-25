@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <!-- Sailfish OS Silica Monochrome Icon: TechApps CPU + Logic Circuit Traces -->
+  <g fill="none" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Top PCB logic traces (angled 45-degree circuit routing) -->
+    <path d="M44 36 V22 L36 14" stroke-width="4.2"/>
+    <path d="M64 36 V14" stroke-width="4.2"/>
+    <path d="M84 36 V22 L92 14" stroke-width="4.2"/>
+
+    <!-- Bottom PCB logic traces -->
+    <path d="M44 92 V106 L36 114" stroke-width="4.2"/>
+    <path d="M64 92 V114" stroke-width="4.2"/>
+    <path d="M84 92 V106 L92 114" stroke-width="4.2"/>
+
+    <!-- Left PCB logic traces -->
+    <path d="M36 44 H22 L14 36" stroke-width="4.2"/>
+    <path d="M36 64 H14" stroke-width="4.2"/>
+    <path d="M36 84 H22 L14 92" stroke-width="4.2"/>
+
+    <!-- Right PCB logic traces -->
+    <path d="M92 44 H106 L114 36" stroke-width="4.2"/>
+    <path d="M92 64 H114" stroke-width="4.2"/>
+    <path d="M92 84 H106 L114 92" stroke-width="4.2"/>
+
+    <!-- Outer CPU Package -->
+    <rect x="36" y="36" width="56" height="56" rx="11" ry="11" stroke-width="5.2"/>
+
+    <!-- Inner Silicon Die (subtle Silica depth) -->
+    <rect x="46" y="46" width="36" height="36" rx="5.5" ry="5.5" stroke-width="2.6" stroke-opacity="0.55" fill="#ffffff" fill-opacity="0.14"/>
+
+    <!-- Stylized Logic Core "T" + internal bus node -->
+    <path d="M53 56 H75 M64 56 V74" stroke-width="4.8"/>
+  </g>
+
+  <!-- Circuit Terminal Pads / Vias -->
+  <g fill="#ffffff">
+    <circle cx="36" cy="14" r="4.2"/>
+    <circle cx="64" cy="14" r="4.2"/>
+    <circle cx="92" cy="14" r="4.2"/>
+
+    <circle cx="36" cy="114" r="4.2"/>
+    <circle cx="64" cy="114" r="4.2"/>
+    <circle cx="92" cy="114" r="4.2"/>
+
+    <circle cx="14" cy="36" r="4.2"/>
+    <circle cx="14" cy="64" r="4.2"/>
+    <circle cx="14" cy="92" r="4.2"/>
+
+    <circle cx="114" cy="36" r="4.2"/>
+    <circle cx="114" cy="64" r="4.2"/>
+    <circle cx="114" cy="92" r="4.2"/>
+
+    <!-- Core micro-vias -->
+    <circle cx="53" cy="72" r="2.6" fill-opacity="0.8"/>
+    <circle cx="75" cy="72" r="2.6" fill-opacity="0.8"/>
+  </g>
+</svg>
