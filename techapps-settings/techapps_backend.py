@@ -107,6 +107,7 @@ def _load_plugin_meta(manifest_path: Path) -> Dict[str, Any] | None:
 
     return {
         "id": app_id,
+        "appId": str(meta.get("appId") or "").strip(),
         "order": order,
         "name": name,
         "package": package,

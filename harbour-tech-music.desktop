@@ -7,6 +7,8 @@ Exec=/usr/share/harbour-tech-music/engine/techmusic-launch.sh
 X-Nemo-Application-Type=no-invoker
 X-Nemo-Single-Instance=no
 Categories=AudioVideo;Audio;Music;Player;
+# Immutable Tech Suite package identifier (do not change)
+X-TechSuite-AppId=tech.music.com.pl
 
 [X-Sailjail]
 Sandboxing=Disabled

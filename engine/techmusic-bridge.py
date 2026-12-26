@@ -7,7 +7,7 @@ Handles:
 - Persistent Audiophile DSP & Vibe Shifter settings (~/.local/share/harbour-tech-music/settings.json)
 - Live settings.json file watcher (changes from Sailfish Settings > TechApps apply live without restart!)
 - Sleep Timer with smooth 10-second Web Audio fade-out
-- Hardened one-tap FishMessage SMS OTP handoff
+- Hardened one-tap Tech-Message SMS OTP handoff
 """
 
 from __future__ import annotations
@@ -23,10 +23,15 @@ import time
 import urllib.parse
 from typing import Any, Dict, List, Optional
 
+# Immutable Tech Suite package identifier — DO NOT CHANGE across releases
+TECH_APP_ID = "tech.music.com.pl"
+
 DATA_DIR = os.path.expanduser("~/.local/share/harbour-tech-music")
 SETTINGS_PATH = os.path.join(DATA_DIR, "settings.json")
 
-OTP_HANDOFF_PATH = os.path.expanduser("~/.local/share/harbour-fishmessage/otp_handoff.json")
+OTP_HANDOFF_PATH = os.path.expanduser("~/.local/share/harbour-tech-message/otp_handoff.json")
+OTP_HANDOFF_LEGACY_PATH = os.path.expanduser("~/.local/share/harbour-fishmessage/otp_handoff.json")
+OTP_HANDOFF_PATHS = (OTP_HANDOFF_PATH, OTP_HANDOFF_LEGACY_PATH)
 OTP_MAX_BYTES = 512
 OTP_MAX_TTL_SECONDS = 120
 _OTP_STRICT_RE = re.compile(r"^[0-9]{4,8}$")
@@ -136,45 +141,48 @@ def save_settings_to_disk(cfg: Dict[str, Any]) -> float:
 
 
 def _unlink_otp_safely() -> None:
-    try:
-        if os.path.lexists(OTP_HANDOFF_PATH):
-            os.unlink(OTP_HANDOFF_PATH)
-    except OSError:
-        pass
+    for path in OTP_HANDOFF_PATHS:
+        try:
+            if os.path.lexists(path):
+                os.unlink(path)
+        except OSError:
+            pass
 
 
 def read_validated_otp() -> Optional[Dict[str, Any]]:
-    try:
-        st = os.lstat(OTP_HANDOFF_PATH)
-    except OSError:
-        return None
-    if not stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode):
-        return None
-    if st.st_uid != os.getuid() or st.st_size <= 0 or st.st_size > OTP_MAX_BYTES:
-        return None
-    try:
-        with open(OTP_HANDOFF_PATH, "rb") as f:
-            raw = f.read(OTP_MAX_BYTES + 1)
-        if len(raw) > OTP_MAX_BYTES:
-            return None
-        data = json.loads(raw.decode("ascii"))
-    except Exception:
-        return None
-    if not isinstance(data, dict) or data.get("v") != 1:
-        return None
-    code = data.get("code")
-    if not isinstance(code, str) or not _OTP_STRICT_RE.fullmatch(code):
-        return None
-    try:
-        ts = int(data.get("ts") or 0)
-        ttl = min(OTP_MAX_TTL_SECONDS, max(10, int(data.get("ttl") or OTP_MAX_TTL_SECONDS)))
-    except Exception:
-        return None
-    age = int(time.time()) - ts
-    if age < -10 or age > ttl:
-        return None
-    sender = _OTP_SENDER_CLEAN_RE.sub("", str(data.get("sender") or "")).strip()[:24] or "SMS"
-    return {"code": code, "sender": sender, "ts": ts, "remainingSec": max(0, ttl - max(0, age))}
+    for otp_path in OTP_HANDOFF_PATHS:
+        try:
+            st = os.lstat(otp_path)
+        except OSError:
+            continue
+        if not stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode):
+            continue
+        if st.st_uid != os.getuid() or st.st_size <= 0 or st.st_size > OTP_MAX_BYTES:
+            continue
+        try:
+            with open(otp_path, "rb") as f:
+                raw = f.read(OTP_MAX_BYTES + 1)
+            if len(raw) > OTP_MAX_BYTES:
+                continue
+            data = json.loads(raw.decode("ascii"))
+        except Exception:
+            continue
+        if not isinstance(data, dict) or data.get("v") != 1:
+            continue
+        code = data.get("code")
+        if not isinstance(code, str) or not _OTP_STRICT_RE.fullmatch(code):
+            continue
+        try:
+            ts = int(data.get("ts") or 0)
+            ttl = min(OTP_MAX_TTL_SECONDS, max(10, int(data.get("ttl") or OTP_MAX_TTL_SECONDS)))
+        except Exception:
+            continue
+        age = int(time.time()) - ts
+        if age < -10 or age > ttl:
+            continue
+        sender = _OTP_SENDER_CLEAN_RE.sub("", str(data.get("sender") or "")).strip()[:24] or "SMS"
+        return {"code": code, "sender": sender, "ts": ts, "remainingSec": max(0, ttl - max(0, age))}
+    return None
 
 
 class MusicControlState:
@@ -237,7 +245,7 @@ class MusicControlState:
 
     def _background_watcher(self) -> None:
         while True:
-            # 1. Watch FishMessage OTP handoff
+            # 1. Watch Tech-Message OTP handoff
             otp = read_validated_otp()
             if otp:
                 sig = f"{otp['code']}|{otp['sender']}|{otp['ts']}"

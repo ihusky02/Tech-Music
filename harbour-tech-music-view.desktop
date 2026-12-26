@@ -4,6 +4,8 @@ Name=Tech-Music
 Icon=harbour-tech-music
 Exec=/usr/bin/harbour-tech-music-view
 NoDisplay=true
+# Immutable Tech Suite package identifier (do not change)
+X-TechSuite-AppId=tech.music.com.pl
 
 [X-Sailjail]
 Sandboxing=Disabled

@@ -1,5 +1,6 @@
 {
     "id": "tech-music",
+    "appId": "tech.music.com.pl",
     "order": 10,
     "name": "Tech-Music",
     "package": "harbour-tech-music",
