@@ -22,6 +22,8 @@ WaylandCompositor {
     property int openPopupCount: 0
     property bool webInputOpen: false
     property bool studioOpen: false
+    property bool studioLoaded: false
+    onStudioOpenChanged: if (studioOpen && !studioLoaded) studioLoaded = true
     property bool lastWebInputFocused: false
     property string activeFieldPlaceholder: ""
     property bool activeFieldIsPassword: false
@@ -135,14 +137,14 @@ WaylandCompositor {
 
     Timer {
         id: eqDebounceTimer
-        interval: 60
+        interval: 35
         repeat: false
         onTriggered: compositor.patchDsp({ "eq": compositor.dspEq, "preset": "custom" })
     }
 
     Timer {
         id: spatialDebounceTimer
-        interval: 60
+        interval: 35
         repeat: false
         onTriggered: compositor.patchDsp({ "spatialAmount": Math.round(compositor.dspSpatial * 100) / 100 })
     }
@@ -205,11 +207,11 @@ WaylandCompositor {
             if (xhr.readyState === XMLHttpRequest.DONE) {
                 if (xhr.status === 200) {
                     try { compositor.applySnapshot(JSON.parse(xhr.responseText || "{}")) } catch (e) {}
-                    uiEventRetryTimer.interval = 25
+                    Qt.callLater(compositor.startUiEventLoop)
                 } else {
-                    uiEventRetryTimer.interval = 500
+                    uiEventRetryTimer.interval = 350
+                    uiEventRetryTimer.restart()
                 }
-                uiEventRetryTimer.restart()
             }
         }
         xhr.send(null)
@@ -266,7 +268,7 @@ WaylandCompositor {
 
     Timer {
         id: uiEventRetryTimer
-        interval: 220
+        interval: 40
         repeat: false
         onTriggered: compositor.startUiEventLoop()
     }
@@ -327,7 +329,7 @@ WaylandCompositor {
 
             Timer {
                 id: resizeDebounce
-                interval: 80
+                interval: 35
                 repeat: false
                 onTriggered: compositor.syncToplevelSize()
             }
@@ -355,6 +357,7 @@ WaylandCompositor {
 
                 Item {
                     id: popupContainer
+                    visible: compositor.openPopupCount > 0
                     width: surfaceContainer.width
                     height: surfaceContainer.height
                     transform: Scale {
@@ -424,17 +427,27 @@ WaylandCompositor {
                 }
             }
 
-            // 3. Audiophile DSP & Vibe Shifter Studio Bottom Sheet
-            Rectangle {
-                id: dspStudioSheet
+            // 3. Lazy-loaded Audiophile DSP & Vibe Shifter Studio Bottom Sheet (0 startup scene-graph nodes)
+            Loader {
+                id: dspStudioLoader
                 z: 50
+                active: compositor.studioLoaded
                 visible: compositor.studioOpen
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: musicTabBar.top
-                height: Math.min(hostWin.height - hostWin.tabBarHeight - 36 * hostWin.s, studioFlick.contentHeight + 24 * hostWin.s)
-                color: "#0b0e16"
-                radius: 20 * hostWin.s
+                height: item ? item.height : 0
+                sourceComponent: dspStudioComponent
+            }
+
+            Component {
+                id: dspStudioComponent
+                Rectangle {
+                    id: dspStudioSheet
+                    width: dspStudioLoader.width
+                    height: Math.min(hostWin.height - hostWin.tabBarHeight - 36 * hostWin.s, studioFlick.contentHeight + 24 * hostWin.s)
+                    color: "#0b0e16"
+                    radius: 20 * hostWin.s
 
                 // Square off bottom corners seamlessly above tab bar
                 Rectangle {
@@ -1024,6 +1037,7 @@ WaylandCompositor {
                             }
                         }
                     }
+                }
                 }
             }
 
@@ -1924,6 +1938,15 @@ WaylandCompositor {
             if (item) {
                 item.forceActiveFocus()
                 item.takeFocus()
+                var initialSized = false
+                if (item.surface && item.surface.hasContentChanged) {
+                    item.surface.hasContentChanged.connect(function() {
+                        if (!initialSized && item.surface && item.surface.hasContent) {
+                            initialSized = true
+                            resizeDebounce.restart()
+                        }
+                    })
+                }
             }
             Qt.callLater(compositor.syncToplevelSize)
         }

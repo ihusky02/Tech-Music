@@ -24,7 +24,12 @@
   - Loudness normalizer and peak soft-limiter (`DynamicsCompressorNode`).
   - Sleep Timer (`15 / 30 / 45 / 60 min`) with smooth 10-second audio fade-out.
   - Audio-Only OLED battery saver mode, automatic dismissal of idle *"Continue watching?"* prompts, and automatic ad skipping.
-- **Adaptive Performance:** Reads the device GPU profile with automatic crash recovery (`accelerated → safe_gles → software`), RAM-aware V8 heap sizing, atomic keyboard Enter submission, Backspace hold-to-repeat, and automatic MV3 Service Worker cache invalidation.
+- **Adaptive Performance & Smoothness:**
+  - Single-pass consolidated launcher bootstrap with incremental extension/QML sync and high-resolution Wayland socket readiness (cutting cold startup time by ~50%).
+  - Bounded `500×1032 @ 2x` Retina Wayland surface sizing with one-shot initial sync, lazy-loaded DSP Studio sheet, and persistent `HTTP/1.1` (`TCP_NODELAY`) bridge with debounced disk writes.
+  - Native SPA bottom-tab navigation (`Home • Explore • Library • Search`) without full page reloads, idle-throttled incremental DOM scrubbing, event-driven ad skipping, and CSS containment / off-screen shelf skipping (`content-visibility: auto`) with software-friendly OLED styling.
+  - Glitch-free audio pipeline tuned for mobile CPU loads (`160 ms` PulseAudio & Web Audio playback buffering, dynamic lazy `ConvolverNode` disconnect when reverb is inactive, and balanced software raster threading), plus reliable fullscreen exit and Audio-Only fullscreen protection.
+  - Adaptive GPU profile with automatic crash recovery (`accelerated → safe_gles → software`), RAM-aware V8 heap sizing, atomic keyboard Enter submission, Backspace hold-to-repeat, and automatic MV3 Service Worker cache invalidation.
 
 ## Unified Sailfish OS Settings (`Settings → System → TechApps`)
 

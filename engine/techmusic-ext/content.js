@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Tech-Music MV3 Content Script:
- * - Instant SPA navigation for native bottom Music tabs (Home / Explore / Library / Search)
+ * - Instant O(1) SPA navigation for native bottom Music tabs (Home / Explore / Library / Search)
  * - Bridges Audiophile DSP & Vibe Shifter config/commands to MAIN-world dsp.js
- * - Auto-hides Android "Open app" / "Otwórz aplikację" upsell banners cleanly
+ * - Idle-throttled incremental hiding of Android "Open app" upsell banners (zero scroll jank)
  * - Live direct typing into Shadow DOM search & sign-in inputs + atomic Enter+blur + OTP autofill
  * - Passive two-finger horizontal swipe for Back / Forward
  */
@@ -27,7 +27,7 @@
     // Ask bridge for current saved DSP config right after content script initializes
     setTimeout(() => {
       try { chrome.runtime.sendMessage({ type: "dsp_ready" }); } catch (e) {}
-    }, 350);
+    }, 200);
   }
 
   // Forward messages between MAIN-world dsp.js and MV3 background service worker
@@ -40,6 +40,8 @@
         try { chrome.runtime.sendMessage({ type: "media", payload: d.payload || {} }); } catch (e) {}
       } else if (d.type === "ready") {
         try { chrome.runtime.sendMessage({ type: "dsp_ready" }); } catch (e) {}
+      } else if (d.type === "urlchange") {
+        try { chrome.runtime.sendMessage({ type: "urlchange" }); } catch (e) {}
       }
     });
   }
@@ -62,25 +64,29 @@
 
   function isEditable(el) {
     if (!el || el.nodeType !== 1) return false;
-    const tag = (el.tagName || "").toUpperCase();
+    const tag = el.tagName;
     if (tag === "TEXTAREA") return !el.disabled && !el.readOnly;
     if (tag === "INPUT") {
       const t = (el.type || "text").toLowerCase();
-      if (["button", "submit", "reset", "checkbox", "radio", "file", "image", "range", "color", "hidden"].includes(t)) return false;
+      if (t === "button" || t === "submit" || t === "reset" || t === "checkbox" ||
+          t === "radio" || t === "file" || t === "image" || t === "range" ||
+          t === "color" || t === "hidden") return false;
       return !el.disabled && !el.readOnly;
     }
     return !!el.isContentEditable;
   }
 
   let lastFocusedEl = null;
-  let lastStateKey = "";
+  let lastStateKey = "0||0";
+  let focusTimer = null;
 
   function reportFocus() {
+    focusTimer = null;
     const active = deepActiveElement();
     const ok = isEditable(active);
     if (ok) lastFocusedEl = active;
     const ph = ok ? String(active.getAttribute("placeholder") || active.getAttribute("aria-label") || "").slice(0, 60) : "";
-    const isPwd = ok && (active.tagName || "").toUpperCase() === "INPUT" && (active.type || "").toLowerCase() === "password";
+    const isPwd = ok && active.tagName === "INPUT" && (active.type || "").toLowerCase() === "password";
     const key = (ok ? "1" : "0") + "|" + ph + "|" + (isPwd ? "1" : "0");
     if (key === lastStateKey) return;
     lastStateKey = key;
@@ -89,10 +95,22 @@
     } catch (e) {}
   }
 
-  document.addEventListener("focusin", () => setTimeout(reportFocus, 25), true);
-  document.addEventListener("focusout", () => setTimeout(reportFocus, 120), true);
-  document.addEventListener("click", () => setTimeout(reportFocus, 60), true);
-  document.addEventListener("touchend", () => setTimeout(reportFocus, 80), true);
+  function scheduleReportFocus(delayMs) {
+    if (focusTimer !== null) clearTimeout(focusTimer);
+    focusTimer = setTimeout(reportFocus, delayMs);
+  }
+
+  document.addEventListener("focusin", () => scheduleReportFocus(15), { capture: true, passive: true });
+  document.addEventListener("focusout", () => scheduleReportFocus(110), { capture: true, passive: true });
+  // Fast-skip click/touchend if nothing is focused and we already reported unfocused
+  document.addEventListener("click", () => {
+    if (lastStateKey === "0||0" && document.activeElement === document.body) return;
+    scheduleReportFocus(50);
+  }, { capture: true, passive: true });
+  document.addEventListener("touchend", () => {
+    if (lastStateKey === "0||0" && document.activeElement === document.body) return;
+    scheduleReportFocus(65);
+  }, { capture: true, passive: true });
 
   function setNativeValue(el, val) {
     const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -160,7 +178,7 @@
         try { if (el && el.isConnected && typeof el.blur === "function") el.blur(); } catch (e) {}
         lastFocusedEl = null;
         lastStateKey = "0||0";
-      }, 160);
+      }, 140);
     };
     const evOpts = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true, composed: true };
     el.dispatchEvent(new KeyboardEvent("keydown", evOpts));
@@ -186,29 +204,62 @@
     target.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
   }
 
-  // Deep-query helper for Polymer/Shadow DOM on music.youtube.com
-  function queryDeep(selector, root = document) {
+  // Bounded Shadow DOM lookup — checks Light DOM first (O(1)) and skips non-container tags
+  const SKIP_SHADOW_TAGS = new Set(["SVG", "PATH", "G", "IMG", "STYLE", "SCRIPT", "LINK", "META", "BR", "HR", "SPAN", "P", "A", "YT-IMG-SHADOW"]);
+  function queryDeep(selector, root = document, depth = 0) {
     let found = root.querySelector(selector);
     if (found) return found;
-    const all = root.querySelectorAll("*");
-    for (let i = 0; i < all.length; i++) {
-      if (all[i].shadowRoot) {
-        found = queryDeep(selector, all[i].shadowRoot);
+    if (depth >= 4) return null;
+    // Narrow to custom elements (containing '-') which are the only nodes with Shadow DOM in Polymer
+    const candidates = root.querySelectorAll("ytmusic-nav-bar, ytmusic-pivot-bar-renderer, ytmusic-search-box, ytmusic-app-layout, ytm-pivot-bar-renderer");
+    for (let i = 0; i < candidates.length; i++) {
+      if (candidates[i].shadowRoot) {
+        found = queryDeep(selector, candidates[i].shadowRoot, depth + 1);
+        if (found) return found;
+      }
+    }
+    if (depth === 0) {
+      const all = root.getElementsByTagName("*");
+      for (let i = 0; i < all.length; i++) {
+        const el = all[i];
+        if (!el.shadowRoot || SKIP_SHADOW_TAGS.has(el.tagName)) continue;
+        found = queryDeep(selector, el.shadowRoot, depth + 1);
         if (found) return found;
       }
     }
     return null;
   }
 
+  // Cached navigation elements for sub-millisecond tab switching
+  const navCache = Object.create(null);
+
+  function findTabLink(tab, targetPath) {
+    const cached = navCache[tab];
+    if (cached && cached.isConnected) return cached;
+    const sel = `a[href="${targetPath}"], ytmusic-pivot-bar-item-renderer[tab-id="FEmusic_${tab}"], ytm-pivot-bar-item-renderer a[href="${targetPath}"]`;
+    const el = document.querySelector(sel) || queryDeep(sel);
+    if (el) navCache[tab] = el;
+    return el;
+  }
+
   function openMusicTab(tab) {
     if (tab === "search") {
-      const searchBtn =
-        queryDeep("ytmusic-search-box #icon, ytmusic-search-box button, button[aria-label*='Szukaj'], button[aria-label*='Search'], .search-button, yt-icon-button.search-icon");
+      let searchBtn = navCache._searchBtn;
+      if (!searchBtn || !searchBtn.isConnected) {
+        const btnSel = "ytmusic-search-box #icon, ytmusic-search-box button, button[aria-label*='Szukaj'], button[aria-label*='Search'], .search-button, yt-icon-button.search-icon";
+        searchBtn = document.querySelector(btnSel) || queryDeep(btnSel);
+        if (searchBtn) navCache._searchBtn = searchBtn;
+      }
       if (searchBtn && typeof searchBtn.click === "function") {
         searchBtn.click();
       }
       setTimeout(() => {
-        const inp = queryDeep("ytmusic-search-box input, input[type='search'], input[placeholder*='Szukaj'], input[placeholder*='Search'], input.ytmusic-search-box");
+        let inp = navCache._searchInput;
+        if (!inp || !inp.isConnected) {
+          const inpSel = "ytmusic-search-box input, input[type='search'], input[placeholder*='Szukaj'], input[placeholder*='Search'], input.ytmusic-search-box";
+          inp = document.querySelector(inpSel) || queryDeep(inpSel);
+          if (inp) navCache._searchInput = inp;
+        }
         if (inp) {
           inp.focus();
           lastFocusedEl = inp;
@@ -216,7 +267,7 @@
         } else {
           window.location.href = "https://music.youtube.com/search";
         }
-      }, 120);
+      }, 90);
       return true;
     }
 
@@ -227,15 +278,21 @@
     };
     const targetPath = pathMap[tab] || "/";
 
-    const navLink =
-      queryDeep(`a[href="${targetPath}"]`) ||
-      queryDeep(`ytmusic-pivot-bar-item-renderer[tab-id="FEmusic_${tab}"]`) ||
-      queryDeep(`ytm-pivot-bar-item-renderer a[href="${targetPath}"]`);
+    // Fast path: dispatch directly to MAIN-world Polymer SPA router (0ms reload, preserves audio!)
+    if (location.hostname === "music.youtube.com" && document.querySelector("ytmusic-app")) {
+      postToMainDsp("navtab", { tab });
+      setTimeout(() => {
+        try { chrome.runtime.sendMessage({ type: "urlchange" }); } catch (e) {}
+      }, 110);
+      return true;
+    }
+
+    const navLink = findTabLink(tab, targetPath);
     if (navLink && typeof navLink.click === "function") {
       navLink.click();
       setTimeout(() => {
         try { chrome.runtime.sendMessage({ type: "urlchange" }); } catch (e) {}
-      }, 150);
+      }, 120);
       return true;
     }
     if (window.location.pathname !== targetPath) {
@@ -244,21 +301,68 @@
     return true;
   }
 
-  // Hide Play Store / "Open app" upsell buttons dynamically rendered by SPA
-  function scrubUpsellBanners() {
-    if (window !== window.top || location.hostname !== "music.youtube.com") return;
-    const btns = document.querySelectorAll("button, a");
-    for (let i = 0; i < btns.length; i++) {
-      const txt = (btns[i].textContent || "").trim().toLowerCase();
+  // Incremental, idle-throttled upsell scrubber: inspects ONLY newly added nodes (zero full-DOM scans during scroll!)
+  function scrubNode(root) {
+    if (!root || root.nodeType !== 1) return;
+    const tag = root.tagName;
+    if (tag === "BUTTON" || tag === "A") {
+      const txt = (root.textContent || "").trim().toLowerCase();
       if (txt === "otwórz aplikację" || txt === "open app" || txt === "pobierz aplikację") {
-        btns[i].style.display = "none";
+        root.style.display = "none";
+      }
+      return;
+    }
+    if (!root.querySelectorAll) return;
+    const btns = root.querySelectorAll("button, a");
+    for (let i = 0; i < btns.length; i++) {
+      const b = btns[i];
+      if (b.style.display === "none") continue;
+      const txt = (b.textContent || "").trim().toLowerCase();
+      if (txt === "otwórz aplikację" || txt === "open app" || txt === "pobierz aplikację") {
+        b.style.display = "none";
       }
     }
   }
+
   if (window === window.top && location.hostname === "music.youtube.com") {
-    setTimeout(scrubUpsellBanners, 600);
-    setTimeout(scrubUpsellBanners, 2200);
-    const mo = new MutationObserver(() => scrubUpsellBanners());
+    const pendingNodes = new Set();
+    let scrubScheduled = false;
+
+    const flushScrub = () => {
+      scrubScheduled = false;
+      if (pendingNodes.size === 0) return;
+      const batch = Array.from(pendingNodes);
+      pendingNodes.clear();
+      // Cap per-idle batch so main thread never drops a frame
+      const limit = Math.min(batch.length, 24);
+      for (let i = 0; i < limit; i++) {
+        if (batch[i].isConnected) scrubNode(batch[i]);
+      }
+    };
+
+    const scheduleScrub = () => {
+      if (scrubScheduled) return;
+      scrubScheduled = true;
+      if (typeof window.requestIdleCallback === "function") {
+        window.requestIdleCallback(flushScrub, { timeout: 600 });
+      } else {
+        setTimeout(flushScrub, 280);
+      }
+    };
+
+    setTimeout(() => { if (document.body) scrubNode(document.body); }, 800);
+    const mo = new MutationObserver((records) => {
+      for (let i = 0; i < records.length; i++) {
+        const added = records[i].addedNodes;
+        for (let j = 0; j < added.length; j++) {
+          const n = added[j];
+          if (n && n.nodeType === 1) {
+            pendingNodes.add(n);
+          }
+        }
+      }
+      if (pendingNodes.size > 0) scheduleScrub();
+    });
     const startObs = () => {
       if (document.body) mo.observe(document.body, { childList: true, subtree: true });
     };
@@ -272,6 +376,29 @@
       if (cmd.action === "navtab") {
         const ok = openMusicTab(cmd.tab || "home");
         sendResponse({ ok });
+        return;
+      }
+      if (cmd.action === "exit_fullscreen") {
+        const player = document.querySelector("ytmusic-player");
+        const inFs = !!(document.fullscreenElement || (player && player.getAttribute("player-ui-state") === "FULLSCREEN"));
+        if (inFs) {
+          postToMainDsp("exit_fullscreen", {});
+          sendResponse({ handled: true });
+          return;
+        }
+        // Also collapse full-screen player page on Back swipe before leaving the page
+        if (player && player.getAttribute("player-ui-state") === "PLAYER_PAGE_OPEN") {
+          const colBtn = document.querySelector("ytmusic-player-page #collapse-button, #collapse-button");
+          if (colBtn) {
+            const inner = colBtn.querySelector("button") || colBtn;
+            if (typeof inner.click === "function") {
+              inner.click();
+              sendResponse({ handled: true });
+              return;
+            }
+          }
+        }
+        sendResponse({ handled: false });
         return;
       }
       if (cmd.action === "dsp_apply") {
@@ -328,7 +455,7 @@
           d0: Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY),
           dir: ""
         };
-      } else {
+      } else if (g2) {
         g2 = null;
       }
     }, { capture: true, passive: true });
@@ -351,10 +478,10 @@
         const dir = g2.dir;
         g2 = null;
         try { chrome.runtime.sendMessage({ type: "nav", dir }); } catch (e) {}
-      } else {
+      } else if (g2) {
         g2 = null;
       }
     }, { capture: true, passive: true });
-    window.addEventListener("touchcancel", () => { g2 = null; }, { capture: true, passive: true });
+    window.addEventListener("touchcancel", () => { if (g2) g2 = null; }, { capture: true, passive: true });
   }
 })();

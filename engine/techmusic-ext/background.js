@@ -2,6 +2,7 @@
 /* Tech-Music MV3 Service Worker */
 const BRIDGE = "http://127.0.0.1:19401";
 let polling = false;
+let lastPushedStateKey = "";
 
 async function postJson(path, body) {
   try {
@@ -26,15 +27,17 @@ async function getActiveTab() {
   return tabs && tabs.length ? tabs[0] : null;
 }
 
-async function pushState() {
+async function pushState(force = false) {
   try {
     const tab = await getActiveTab();
     if (!tab) return;
-    await postJson("/ext/state", {
-      url: String(tab.url || ""),
-      title: String(tab.title || "Tech-Music"),
-      activeTab: tabFromUrl(tab.url)
-    });
+    const url = String(tab.url || "");
+    const title = String(tab.title || "Tech-Music");
+    const activeTab = tabFromUrl(url);
+    const key = url + "|" + title + "|" + activeTab;
+    if (!force && key === lastPushedStateKey) return;
+    lastPushedStateKey = key;
+    await postJson("/ext/state", { url, title, activeTab });
   } catch (e) {}
 }
 
@@ -62,17 +65,24 @@ async function executeCommand(cmd) {
             await chrome.tabs.update(tab.id, { url: targetMap[t] || targetMap.home });
           }
         }
-        break;
+        return;
       }
       case "back":
-        if (tab) await chrome.tabs.goBack(tab.id).catch(() => {});
-        break;
+        if (tab) {
+          const curUrl = String(tab.url || "");
+          if (curUrl.startsWith("https://music.youtube.com/")) {
+            const res = await chrome.tabs.sendMessage(tab.id, { action: "exit_fullscreen" }).catch(() => null);
+            if (res && res.handled) return;
+          }
+          await chrome.tabs.goBack(tab.id).catch(() => {});
+        }
+        return;
       case "forward":
         if (tab) await chrome.tabs.goForward(tab.id).catch(() => {});
-        break;
+        return;
       case "reload":
         if (tab) await chrome.tabs.reload(tab.id);
-        break;
+        return;
       case "dsp_apply":
       case "media_action":
       case "sleep_fade":
@@ -88,7 +98,6 @@ async function executeCommand(cmd) {
         return;
     }
   } catch (e) {}
-  await pushState();
 }
 
 async function pollLoop() {
@@ -114,7 +123,7 @@ async function pollLoop() {
 }
 
 chrome.tabs.onUpdated.addListener((_id, info) => {
-  if (info.status || info.title || info.url) pushState();
+  if (info.status === "complete" || info.title || info.url) pushState();
 });
 chrome.tabs.onActivated.addListener(() => pushState());
 
@@ -142,9 +151,9 @@ chrome.runtime.onConnect.addListener((port) => {
 });
 
 if (chrome.alarms) {
-  chrome.alarms.create("techmusic-keepalive", { periodInMinutes: 0.4 });
+  chrome.alarms.create("techmusic-keepalive", { periodInMinutes: 0.5 });
   chrome.alarms.onAlarm.addListener(() => pollLoop());
 }
 
-pushState();
+pushState(true);
 pollLoop();

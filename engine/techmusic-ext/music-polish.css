@@ -1,9 +1,61 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Tech-Music OLED Native Layout Polish + Audio-Only Battery Saver */
+/* Tech-Music OLED Native Layout Polish, Software-Compositor Speedups & Audio-Only Battery Saver */
 
 html, body {
   background-color: #030303 !important;
   overscroll-behavior-y: contain !important;
+  -webkit-tap-highlight-color: transparent !important;
+}
+
+/* Eliminate CPU-heavy backdrop-filter / ambient full-screen blur passes (major FPS win in software compositing) */
+ytmusic-nav-bar,
+ytmusic-player-bar,
+ytmusic-player-page,
+ytmusic-app-layout,
+tp-yt-paper-dialog,
+tp-yt-iron-dropdown,
+ytmusic-menu-popup-renderer,
+#nav-bar-background,
+.background-gradient,
+.ytmusic-nav-bar {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* Replace expensive full-viewport blurred ambient glow behind player with crisp OLED background */
+ytmusic-player-page #player-page-background,
+ytmusic-player-page .background-image,
+ytmusic-fullbleed-thumbnail-renderer,
+#ambient-mode-canvas,
+.ytp-ambient-mode-canvas {
+  filter: none !important;
+  -webkit-filter: none !important;
+  will-change: auto !important;
+}
+
+/* CSS Containment & off-screen paint skipping for YouTube Music shelves and song rows */
+ytmusic-carousel-shelf-renderer,
+ytmusic-shelf-renderer,
+ytmusic-immersive-carousel-shelf-renderer,
+ytmusic-playlist-shelf-renderer {
+  contain: layout style !important;
+  content-visibility: auto !important;
+  contain-intrinsic-size: auto 260px !important;
+}
+
+ytmusic-responsive-list-item-renderer,
+ytmusic-two-row-item-renderer,
+ytmusic-multi-row-list-item-renderer {
+  contain: layout style !important;
+}
+
+/* Keep top-left player collapse & fullscreen-exit controls always unobstructed and responsive */
+ytmusic-player-page #collapse-button,
+ytmusic-player #collapse-button,
+ytmusic-player .exit-fullscreen-button,
+yt-icon-button.exit-fullscreen-button {
+  pointer-events: auto !important;
+  z-index: 999 !important;
 }
 
 /* Hide Android/PlayStore "Open App" / "Otwórz aplikację" upsell pills and banners */
@@ -30,14 +82,21 @@ ytmusic-player-bar,
   bottom: 0 !important;
 }
 
-/* Audio-Only Battery Saver mode: suppress heavy video surface compositing while preserving album art & audio */
+/* Audio-Only Battery Saver mode: keep video dimensions intact (never break YT ABR/audio sync!)
+ * while hiding video compositing & preventing accidental video fullscreen traps */
 html.tm-audio-only video.html5-main-video,
 html.tm-audio-only .html5-video-container {
   opacity: 0.001 !important;
   pointer-events: none !important;
 }
 
+html.tm-audio-only ytmusic-player .fullscreen-button,
+html.tm-audio-only yt-icon-button.fullscreen-button,
+html.tm-audio-only .ytp-fullscreen-button {
+  display: none !important;
+}
+
 html.tm-audio-only ytmusic-player[player-ui-state="PLAYER_PAGE_OPEN"] #song-video,
 html.tm-audio-only ytmusic-player #av-id {
-  background: radial-gradient(circle at 50% 45%, #121829 0%, #030303 78%) !important;
+  background: #060912 !important;
 }

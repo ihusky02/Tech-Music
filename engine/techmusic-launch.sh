@@ -66,10 +66,10 @@ import json, sys, urllib.request
 bport = int(sys.argv[1])
 base = f"http://127.0.0.1:{bport}"
 try:
-    st = json.loads(urllib.request.urlopen(f"{base}/state", timeout=1.5).read().decode())
+    st = json.loads(urllib.request.urlopen(f"{base}/state", timeout=1.0).read().decode())
     if st.get("ok"):
         req = urllib.request.Request(f"{base}/raise", data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
-        urllib.request.urlopen(req, timeout=1.5).read()
+        urllib.request.urlopen(req, timeout=1.0).read()
         print("REUSED")
     else:
         print("DEAD")
@@ -87,7 +87,7 @@ PY
             kill "$old_pid" 2>/dev/null || true
         fi
     done < "$PID_FILE"
-    sleep 0.4
+    sleep 0.25
     while IFS= read -r old_pid; do
         if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
             kill -9 "$old_pid" 2>/dev/null || true
@@ -96,44 +96,49 @@ PY
     rm -f "$PID_FILE"
 fi
 
-# First-launch safe one-time Google session seed from Tech-Web (uses SQLite online backup API so it
-# never corrupts a live Tech-Web profile, while letting Tech-Music open already signed in!)
-python3 - "$TECHWEB_PROF" "$USER_DATA_HOST" << 'PY'
-import os, shutil, sqlite3, sys
-src_prof, dst_prof = sys.argv[1:3]
-dst_def = os.path.join(dst_prof, "Default")
+# Single consolidated fast Python bootstrap (replaces 5 sequential Python startups):
+# 1) One-time safe Google cookie seed from Tech-Web (only if needed)
+# 2) Display geometry, GPU/RAM profile, locale, Chromium Preferences (write-on-change only) & Widevine
+# 3) Incremental MV3 extension sync + Service Worker cache invalidation only on actual file changes
+# 4) Incremental compositor QML generation (write-on-change only)
+# 5) Orphaned bridge port cleanup
+eval "$(python3 - \
+    "$TECHWEB_PROF" "$USER_DATA_HOST" "$TECHWEB_GPU_JSON" "$TECHWEB_SETTINGS_JSON" \
+    "$SETTINGS_JSON" "$WIDEVINE_HOST" "$SCRIPT_DIR" "$EXT_DIR" "$COMP_QML" \
+    "$SOCK_NAME" "$BRIDGE_PORT" << 'PY'
+import hashlib, json, os, re, shlex, shutil, signal, sys
+
+(
+    src_prof, prof_dir, gpu_file, tw_settings_file,
+    tm_settings_file, wv_dir, script_dir, ext_dir, comp_qml,
+    sock_name, bridge_port_str,
+) = sys.argv[1:12]
+
+# 1. One-time safe Google session seed from Tech-Web (uses SQLite online backup API)
+dst_def = os.path.join(prof_dir, "Default")
 dst_cookies = os.path.join(dst_def, "Cookies")
-src_def = os.path.join(src_prof, "Default")
-src_cookies = os.path.join(src_def, "Cookies")
-if os.path.isfile(dst_cookies) and os.path.getsize(dst_cookies) > 24576:
-    sys.exit(0)
-if not os.path.isfile(src_cookies):
-    sys.exit(0)
-os.makedirs(dst_def, exist_ok=True)
-try:
-    scon = sqlite3.connect(f"file:{src_cookies}?mode=ro", uri=True, timeout=2.0)
-    dcon = sqlite3.connect(dst_cookies)
-    scon.backup(dcon)
-    dcon.close()
-    scon.close()
-    os.chmod(dst_cookies, 0o600)
-except Exception:
-    pass
-for fname in ("Local State",):
-    sp = os.path.join(src_prof, fname)
-    dp = os.path.join(dst_prof, fname)
+src_cookies = os.path.join(src_prof, "Default", "Cookies")
+if (not os.path.isfile(dst_cookies) or os.path.getsize(dst_cookies) <= 24576) and os.path.isfile(src_cookies):
+    os.makedirs(dst_def, exist_ok=True)
+    try:
+        import sqlite3
+        scon = sqlite3.connect(f"file:{src_cookies}?mode=ro", uri=True, timeout=2.0)
+        dcon = sqlite3.connect(dst_cookies)
+        scon.backup(dcon)
+        dcon.close()
+        scon.close()
+        os.chmod(dst_cookies, 0o600)
+    except Exception:
+        pass
+    sp = os.path.join(src_prof, "Local State")
+    dp = os.path.join(prof_dir, "Local State")
     if os.path.isfile(sp) and not os.path.isfile(dp):
         try:
             shutil.copy2(sp, dp)
         except Exception:
             pass
-PY
 
-# Detect Sailfish OS display geometry, adaptive GPU/RAM limits, locale & Widevine DRM status
-eval "$(python3 - "$TECHWEB_GPU_JSON" "$TECHWEB_SETTINGS_JSON" "$SETTINGS_JSON" "$WIDEVINE_HOST" "$USER_DATA_HOST" << 'PY'
-import json, os, re, shlex, sys
-gpu_file, tw_settings_file, tm_settings_file, wv_dir, prof_dir = sys.argv[1:6]
-
+# 2. Hardware / GPU / RAM profile & settings
 cfg = {}
 if os.path.isfile(gpu_file):
     try:
@@ -154,13 +159,10 @@ h = int(cfg.get("screenHeight", 2700) or 2700)
 ui_scale = max(1, min(4, int(round(scale))))
 render_scale = 2 if ui_scale >= 2 else 1
 
-# Chromium --kiosk enforces a 500 DIP minimum width on TYPE_NORMAL windows; start with matching
-# aspect ratio (minus bottom 58 DIP OLED tab bar) so initial paint has zero stretch.
 dip_w = max(500, int(round(w / ui_scale)))
 vp_px = max(240 * ui_scale, h - 58 * ui_scale)
 dip_h = max(480, int(round(vp_px * (dip_w / max(1, w)))))
 
-# RAM-aware V8 heap ceiling & renderer limit (prevents artificial 256 MB V8 OOMs during long sessions)
 ram_mb = int(cfg.get("ramTotalMb", 0) or 0)
 if ram_mb <= 0 and os.path.isfile("/proc/meminfo"):
     try:
@@ -175,7 +177,6 @@ if ram_mb <= 0:
 renderer_limit = 2 if ram_mb < 3500 else (3 if ram_mb < 6000 else 4)
 js_heap = 512 if ram_mb < 3500 else (768 if ram_mb < 6000 else 1024)
 
-# GPU mode: Tech-Music override if set, otherwise Tech-Web adaptive effectiveMode
 tm_gpu = str(tm_cfg.get("gpuMode") or "auto").strip()
 if tm_gpu in ("accelerated", "safe_gles", "software"):
     resolved_gpu = tm_gpu
@@ -218,31 +219,47 @@ for item in (bcp47, lang, "en-US", "en"):
 accept_langs = ",".join(langs)
 lang_env = ":".join([f"{lang}_{region}" if region else lang, lang, "en_US", "en"])
 
-# Sync Accept-Language and clean frameless preferences into Tech-Music profile
-def_dir = os.path.join(prof_dir, "Default")
-pref_path = os.path.join(def_dir, "Preferences")
+# Sync Accept-Language and clean frameless preferences ONLY when changed (saves flash I/O)
+pref_path = os.path.join(dst_def, "Preferences")
 try:
-    os.makedirs(def_dir, exist_ok=True)
+    os.makedirs(dst_def, exist_ok=True)
     pdata = json.load(open(pref_path, "r", encoding="utf-8")) if os.path.isfile(pref_path) else {}
     if not isinstance(pdata, dict):
         pdata = {}
-    intl = pdata.get("intl") if isinstance(pdata.get("intl"), dict) else {}
-    pdata["intl"] = intl
-    intl["accept_languages"] = accept_langs
-    intl["selected_languages"] = accept_langs
+    changed = not os.path.isfile(pref_path)
+    intl = pdata.get("intl")
+    if not isinstance(intl, dict):
+        intl = {}
+        pdata["intl"] = intl
+        changed = True
+    if intl.get("accept_languages") != accept_langs or intl.get("selected_languages") != accept_langs:
+        intl["accept_languages"] = accept_langs
+        intl["selected_languages"] = accept_langs
+        changed = True
 
-    bbar = pdata.get("bookmark_bar") if isinstance(pdata.get("bookmark_bar"), dict) else {}
-    pdata["bookmark_bar"] = bbar
-    bbar["show_on_all_tabs"] = False
+    bbar = pdata.get("bookmark_bar")
+    if not isinstance(bbar, dict):
+        bbar = {}
+        pdata["bookmark_bar"] = bbar
+        changed = True
+    if bbar.get("show_on_all_tabs") is not False:
+        bbar["show_on_all_tabs"] = False
+        changed = True
 
-    bpref = pdata.get("browser") if isinstance(pdata.get("browser"), dict) else {}
-    pdata["browser"] = bpref
-    bpref["custom_chrome_frame"] = False
+    bpref = pdata.get("browser")
+    if not isinstance(bpref, dict):
+        bpref = {}
+        pdata["browser"] = bpref
+        changed = True
+    if bpref.get("custom_chrome_frame") is not False:
+        bpref["custom_chrome_frame"] = False
+        changed = True
 
-    tmp = pref_path + ".tmtmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(pdata, f, ensure_ascii=False, separators=(",", ":"))
-    os.replace(tmp, pref_path)
+    if changed:
+        tmp = pref_path + ".tmtmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(pdata, f, ensure_ascii=False, separators=(",", ":"))
+        os.replace(tmp, pref_path)
 except Exception:
     pass
 
@@ -268,9 +285,12 @@ if drm_enabled and os.path.isfile(mf) and os.path.isfile(so):
 hint_dir = os.path.join(prof_dir, "WidevineCdm")
 hint_file = os.path.join(hint_dir, "latest-component-updated-widevine-cdm")
 if drm_enabled and wv_ver:
-    os.makedirs(hint_dir, exist_ok=True)
-    with open(hint_file, "w", encoding="utf-8") as f:
-        json.dump({"LastBundledVersion": wv_ver, "Path": "/usr/lib/chromium/WidevineCdm"}, f, separators=(",", ":"))
+    desired_hint = json.dumps({"LastBundledVersion": wv_ver, "Path": "/usr/lib/chromium/WidevineCdm"}, separators=(",", ":"))
+    cur_hint = open(hint_file, "r", encoding="utf-8").read() if os.path.isfile(hint_file) else ""
+    if cur_hint != desired_hint:
+        os.makedirs(hint_dir, exist_ok=True)
+        with open(hint_file, "w", encoding="utf-8") as f:
+            f.write(desired_hint)
     wv_mount = wv_dir
 else:
     if os.path.exists(hint_file):
@@ -279,6 +299,77 @@ else:
         except OSError:
             pass
     wv_mount = ""
+
+# 3. Incremental MV3 extension sync + SW cache invalidation only when source actually changes
+ext_src = os.path.join(script_dir, "techmusic-ext")
+ver_path = os.path.join(script_dir, "..", "VERSION")
+ver_str = open(ver_path, "r", encoding="utf-8").read().strip() if os.path.isfile(ver_path) else "0.2.0"
+h_ext = hashlib.sha256()
+h_ext.update(ver_str.encode("utf-8"))
+src_files = sorted(f for f in os.listdir(ext_src) if os.path.isfile(os.path.join(ext_src, f)))
+for fname in src_files:
+    fpath = os.path.join(ext_src, fname)
+    h_ext.update(fname.encode("utf-8"))
+    h_ext.update(open(fpath, "rb").read())
+sig = h_ext.hexdigest()
+sig_file = os.path.join(prof_dir, ".techmusic_ext_sig")
+prev_sig = open(sig_file, "r", encoding="utf-8").read().strip() if os.path.isfile(sig_file) else ""
+
+if sig != prev_sig or not os.path.isfile(os.path.join(ext_dir, "manifest.json")):
+    if os.path.isdir(ext_dir):
+        shutil.rmtree(ext_dir, ignore_errors=True)
+    os.makedirs(ext_dir, exist_ok=True)
+    for fname in src_files:
+        shutil.copy2(os.path.join(ext_src, fname), os.path.join(ext_dir, fname))
+    mf_dst = os.path.join(ext_dir, "manifest.json")
+    if os.path.isfile(mf_dst):
+        data = json.load(open(mf_dst, "r", encoding="utf-8"))
+        nums = [0, 2, 0, 0]
+        found = re.findall(r"[0-9]+", ver_str)
+        for i in range(min(4, len(found))):
+            nums[i] = min(65535, int(found[i]))
+        data["version"] = ".".join(str(x) for x in nums)
+        json.dump(data, open(mf_dst, "w", encoding="utf-8"), indent=2)
+    sw_dir = os.path.join(dst_def, "Service Worker")
+    for sub in ("ScriptCache", "Database"):
+        p = os.path.join(sw_dir, sub)
+        if os.path.isdir(p):
+            shutil.rmtree(p, ignore_errors=True)
+    with open(sig_file, "w", encoding="utf-8") as fh:
+        fh.write(sig + "\n")
+
+# 4. Incremental compositor QML generation (write only when template or params changed)
+comp_src = os.path.join(script_dir, "techmusic-compositor.qml")
+txt = open(comp_src, "r", encoding="utf-8").read()
+txt = txt.replace('socketName: "wayland-techmusic"', f'socketName: {json.dumps(sock_name)}')
+txt = txt.replace('property int uiScale: 3', f'property int uiScale: {int(ui_scale)}')
+txt = txt.replace('property int renderScale: 2', f'property int renderScale: {int(render_scale)}')
+txt = txt.replace('property int bridgePort: 19401', f'property int bridgePort: {int(bridge_port_str)}')
+txt = txt.replace('property string uiLang: "pl"', f'property string uiLang: {json.dumps(lang)}')
+cur_qml = open(comp_qml, "r", encoding="utf-8").read() if os.path.isfile(comp_qml) else ""
+if cur_qml != txt:
+    tmp_qml = comp_qml + ".tmp"
+    with open(tmp_qml, "w", encoding="utf-8") as f:
+        f.write(txt)
+    os.replace(tmp_qml, comp_qml)
+
+# 5. Clear any orphaned bridge still holding BRIDGE_PORT after an abnormal shutdown
+me = os.getpid()
+for entry in os.listdir("/proc"):
+    if not entry.isdigit():
+        continue
+    pid = int(entry)
+    if pid == me:
+        continue
+    try:
+        args = open(f"/proc/{pid}/cmdline", "rb").read().decode("utf-8", "ignore").split("\0")
+    except Exception:
+        continue
+    if any("techmusic-bridge.py" in a for a in args) and bridge_port_str in args:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except Exception:
+            pass
 
 print(f"RESOLVED_GPU={shlex.quote(resolved_gpu)}")
 print(f"RESOLVED_UI_SCALE={ui_scale}")
@@ -296,46 +387,11 @@ print(f"WIDEVINE_MOUNT_HOST={shlex.quote(wv_mount)}")
 PY
 )"
 
-# Sync Sailfish DNS into rootfs
-rm -f "${ROOTFS}/etc/resolv.conf" 2>/dev/null || true
-cp -L /etc/resolv.conf "${ROOTFS}/etc/resolv.conf" 2>/dev/null || true
-
-# Prepare MV3 extension copy & invalidate stale Service Worker ScriptCache whenever files change
-rm -rf "$EXT_DIR"
-mkdir -p "$EXT_DIR"
-cp -r "${SCRIPT_DIR}/techmusic-ext/"* "$EXT_DIR/"
-python3 - "${EXT_DIR}" "${SCRIPT_DIR}/../VERSION" "${USER_DATA_HOST}" << 'PY' 2>/dev/null || true
-import hashlib, json, os, re, shutil, sys
-ext_dir, ver_path, prof_dir = sys.argv[1:4]
-mf_path = os.path.join(ext_dir, "manifest.json")
-if os.path.isfile(mf_path):
-    data = json.load(open(mf_path, "r", encoding="utf-8"))
-    nums = [0, 2, 0, 0]
-    if os.path.isfile(ver_path):
-        found = re.findall(r"[0-9]+", open(ver_path, "r", encoding="utf-8").read())
-        for i in range(min(4, len(found))):
-            nums[i] = min(65535, int(found[i]))
-    data["version"] = ".".join(str(x) for x in nums)
-    json.dump(data, open(mf_path, "w", encoding="utf-8"), indent=2)
-
-h = hashlib.sha256()
-for fname in sorted(os.listdir(ext_dir)):
-    fpath = os.path.join(ext_dir, fname)
-    if os.path.isfile(fpath):
-        h.update(fname.encode("utf-8"))
-        h.update(open(fpath, "rb").read())
-sig = h.hexdigest()
-sig_file = os.path.join(prof_dir, ".techmusic_ext_sig")
-prev = open(sig_file, "r", encoding="utf-8").read().strip() if os.path.isfile(sig_file) else ""
-if sig != prev:
-    sw_dir = os.path.join(prof_dir, "Default", "Service Worker")
-    for sub in ("ScriptCache", "Database"):
-        p = os.path.join(sw_dir, sub)
-        if os.path.isdir(p):
-            shutil.rmtree(p, ignore_errors=True)
-    with open(sig_file, "w", encoding="utf-8") as fh:
-        fh.write(sig + "\n")
-PY
+# Sync Sailfish DNS into rootfs only if changed
+if ! cmp -s /etc/resolv.conf "${ROOTFS}/etc/resolv.conf" 2>/dev/null; then
+    rm -f "${ROOTFS}/etc/resolv.conf" 2>/dev/null || true
+    cp -L /etc/resolv.conf "${ROOTFS}/etc/resolv.conf" 2>/dev/null || true
+fi
 
 rm -f "${USER_DATA_HOST}/SingletonLock" "${USER_DATA_HOST}/SingletonCookie" "${USER_DATA_HOST}/SingletonSocket" 2>/dev/null || true
 rm -f "${HOST_XDG_RT}/${SOCK_NAME}" "${HOST_XDG_RT}/${SOCK_NAME}.lock" 2>/dev/null || true
@@ -354,47 +410,12 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-# Clear any orphaned bridge still holding BRIDGE_PORT after an abnormal shutdown
-python3 - "$BRIDGE_PORT" << 'PY' 2>/dev/null || true
-import os, signal, sys
-port = sys.argv[1]
-me = os.getpid()
-for entry in os.listdir("/proc"):
-    if not entry.isdigit():
-        continue
-    pid = int(entry)
-    if pid == me:
-        continue
-    try:
-        args = open(f"/proc/{pid}/cmdline", "rb").read().decode("utf-8", "ignore").split("\0")
-    except Exception:
-        continue
-    if any("techmusic-bridge.py" in a for a in args) and port in args:
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except Exception:
-            pass
-PY
-
 # Start local loopback bridge
 python3 "${SCRIPT_DIR}/techmusic-bridge.py" "$BRIDGE_PORT" >>"$LOG_FILE" 2>&1 &
 BRIDGE_PID=$!
 
 QML_VIEW_BIN="/opt/qt5/bin/qmlscene"
 [ -x /usr/bin/harbour-tech-music-view ] && QML_VIEW_BIN="/usr/bin/harbour-tech-music-view"
-
-python3 - "${SCRIPT_DIR}/techmusic-compositor.qml" "$COMP_QML" "$SOCK_NAME" "$RESOLVED_UI_SCALE" "$RESOLVED_RENDER_SCALE" "$BRIDGE_PORT" "$RESOLVED_UI_LANG" << 'PY'
-import json, sys
-src, dst, sock, scale, rscale, bport, ui_lang = sys.argv[1:8]
-txt = open(src, "r", encoding="utf-8").read()
-txt = txt.replace('socketName: "wayland-techmusic"', f'socketName: {json.dumps(sock)}')
-txt = txt.replace('property int uiScale: 3', f'property int uiScale: {int(scale)}')
-txt = txt.replace('property int renderScale: 2', f'property int renderScale: {int(rscale)}')
-txt = txt.replace('property int bridgePort: 19401', f'property int bridgePort: {int(bport)}')
-txt = txt.replace('property string uiLang: "pl"', f'property string uiLang: {json.dumps(ui_lang)}')
-with open(dst, "w", encoding="utf-8") as f:
-    f.write(txt)
-PY
 
 OPT_QT5_QML="/opt/qt5/lib64/qt5/qml"
 [ -d "$OPT_QT5_QML" ] || OPT_QT5_QML="/opt/qt5/lib/qt5/qml"
@@ -403,6 +424,8 @@ env -u QMLSCENE_DEVICE -u QT_QUICK_BACKEND -u QT_IM_MODULE \
     LD_LIBRARY_PATH="/opt/qt5/lib64:/opt/qt5/lib:${LD_LIBRARY_PATH:-}" \
     QML2_IMPORT_PATH="/opt/qt5/lib64/qt5/qml:/opt/qt5/lib/qt5/qml:/opt/qt5/qml" \
     QT_PLUGIN_PATH="/opt/qt5/lib64/qt5/plugins:/opt/qt5/lib/qt5/plugins:/opt/qt5/plugins" \
+    QT_LOGGING_RULES="*.debug=false;qt.network.ssl.warning=false" \
+    QT_BEARER_POLL_TIMEOUT="600000" \
     QSG_RENDER_LOOP="basic" \
     QT_QPA_PLATFORM="wayland" \
     QT_WAYLAND_SHELL_INTEGRATION="wl-shell" \
@@ -412,9 +435,12 @@ env -u QMLSCENE_DEVICE -u QT_QUICK_BACKEND -u QT_IM_MODULE \
 COMPOSITOR_PID=$!
 printf "%s\n%s\n%s\n" "$$" "$COMPOSITOR_PID" "$BRIDGE_PID" > "$PID_FILE"
 
-for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
+# High-resolution wait (30ms ticks instead of 250ms) so Chromium launches immediately on socket creation
+i=0
+while [ "$i" -lt 130 ]; do
     [ -S "${HOST_XDG_RT}/${SOCK_NAME}" ] && break
-    sleep 0.25
+    sleep 0.03
+    i=$((i + 1))
 done
 
 run_chromium_once() {
@@ -423,21 +449,29 @@ run_chromium_once() {
     USE_PIVOT=0
     command -v pivot_root >/dev/null 2>&1 && USE_PIVOT=1
 
+    # Keep CPU raster threads moderate in software mode so Web Audio DSP & PulseAudio never starve
+    RASTER_THREADS=4
+    if [ "$mode" = "software" ]; then
+        RASTER_THREADS=2
+    fi
+
     set -- \
         "--ozone-platform=wayland" \
         "--lang=${RESOLVED_BCP47}" \
         "--accept-lang=${RESOLVED_ACCEPT_LANGS}" \
-        "--enable-features=UseOzonePlatform,OverlayScrollbar,MediaSessionService" \
-        "--disable-features=Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,InterestFeedContentSuggestions,OnDeviceModel,SitePerProcess,IsolateOrigins" \
+        "--enable-features=UseOzonePlatform,OverlayScrollbar,MediaSessionService,BackForwardCache" \
+        "--disable-features=Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,InterestFeedContentSuggestions,OnDeviceModel,SitePerProcess,IsolateOrigins,CalculateNativeWinOcclusion,LensOverlay,TabHoverCardImages,PreloadMediaEngagementData,AutofillServerCommunication,LiveCaption,SpellCheck" \
         "--process-per-site" \
         "--disable-background-networking" \
         "--disable-component-update" \
         "--disable-domain-reliability" \
         "--disable-sync" \
-        "--disk-cache-size=52428800" \
+        "--disable-extensions-http-throttling" \
+        "--disable-renderer-accessibility" \
+        "--disk-cache-size=83886080" \
         "--enable-viewport" \
         "--enable-smooth-scrolling" \
-        "--num-raster-threads=4" \
+        "--num-raster-threads=${RASTER_THREADS}" \
         "--touch-events=enabled" \
         "--window-size=${RESOLVED_W},${RESOLVED_H}" \
         "--user-data-dir=/techmusic-profile" \
@@ -530,6 +564,7 @@ run_chromium_once() {
                 WAYLAND_DISPLAY="$SOCK" \
                 DBUS_SESSION_BUS_ADDRESS="unix:path=/run/techmusic-rt/dbus/user_bus_socket" \
                 PULSE_SERVER="unix:/run/techmusic-rt/pulse/native" \
+                PULSE_LATENCY_MSEC="160" \
                 LANG="$LOC_POSIX" \
                 LC_MESSAGES="$LOC_POSIX" \
                 LANGUAGE="$LOC_ENV" \
@@ -542,6 +577,7 @@ run_chromium_once() {
                 WAYLAND_DISPLAY="$SOCK" \
                 DBUS_SESSION_BUS_ADDRESS="unix:path=/run/techmusic-rt/dbus/user_bus_socket" \
                 PULSE_SERVER="unix:/run/techmusic-rt/pulse/native" \
+                PULSE_LATENCY_MSEC="160" \
                 LANG="$LOC_POSIX" \
                 LC_MESSAGES="$LOC_POSIX" \
                 LANGUAGE="$LOC_ENV" \

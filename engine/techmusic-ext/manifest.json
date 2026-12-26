@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Tech-Music Shell Bridge & Audiophile DSP",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Native music app shell bridge, Audiophile Web Audio DSP & Vibe Shifter, OLED layout polish, and touch input helper for Tech-Music on Sailfish OS.",
   "permissions": [
     "tabs",
