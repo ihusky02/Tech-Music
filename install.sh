@@ -35,6 +35,9 @@ mkdir -p \
 
 cp -a "${APP_DIR}/engine/"* "/usr/share/${APP_NAME}/engine/"
 cp -a "${APP_DIR}/VERSION" "/usr/share/${APP_NAME}/VERSION"
+if [ -f "${APP_DIR}/uninstall.sh" ]; then
+    cp -a "${APP_DIR}/uninstall.sh" "/usr/share/${APP_NAME}/uninstall.sh"
+fi
 cp -a "${APP_DIR}/${APP_NAME}.desktop" "/usr/share/applications/${APP_NAME}.desktop"
 cp -a "${APP_DIR}/${APP_NAME}-view.desktop" "/usr/share/applications/${APP_NAME}-view.desktop"
 
@@ -54,6 +57,7 @@ done
 find "/usr/share/${APP_NAME}" -type d -exec chmod 0755 {} +
 find "/usr/share/${APP_NAME}" -type f -exec chmod 0644 {} +
 chmod 0755 "/usr/share/${APP_NAME}/engine/"*.sh
+[ -f "/usr/share/${APP_NAME}/uninstall.sh" ] && chmod 0755 "/usr/share/${APP_NAME}/uninstall.sh"
 chown -R root:root "/usr/share/${APP_NAME}"
 chmod 0644 "/usr/share/applications/${APP_NAME}.desktop" "/usr/share/applications/${APP_NAME}-view.desktop"
 chown root:root "/usr/share/applications/${APP_NAME}.desktop" "/usr/share/applications/${APP_NAME}-view.desktop"

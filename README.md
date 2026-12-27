@@ -38,6 +38,7 @@ All apps in the Tech suite share a single, modular Sailfish OS System Settings h
 - **Installed automatically with any Tech app:** Regardless of which Tech suite application you install first (**Tech-Music**, **Tech-Web**, **Tech-Calendar**, or future Tech apps), the installer automatically deploys the shared **TechApps** System Settings hub (`HUB_VERSION`-guarded so older packages never downgrade a newer hub).
 - **Automatic plug-in registration:** Each Tech app registers its own drop-in manifest and dedicated Silica settings page inside `/usr/share/techapps-settings/apps.d/`. Every subsequent Tech app you install plugs straight into the same **TechApps** hub automatically.
 - **Live DSP synchronization:** Changes made inside **Settings → System → TechApps → Tech-Music** apply live to a running Tech-Music session without restarting playback.
+- **Complete Clean Uninstaller ([`uninstall.sh`](uninstall.sh)):** Built-in one-command uninstaller that cleanly removes all system files, TechApps plugin, Wayland runtime sockets, and per-user profiles/settings/cache, with an optional `--keep-data` mode.
 
 ## Installation
 
@@ -49,6 +50,22 @@ devel-su ./install.sh
 
 # Or from PC over SSH
 ./install.sh root@192.168.100.121
+```
+
+## Complete Uninstall (`uninstall.sh`)
+
+Every installation includes a built-in clean uninstaller ([`uninstall.sh`](uninstall.sh)) installed to `/usr/share/harbour-tech-music/uninstall.sh`. By default it stops any running Tech-Music processes and removes **everything** — system files, launcher symlink, desktop entries, icons, the TechApps Settings plugin (plus the shared TechApps hub if no other TechApps remain), and all per-user login profiles, DSP settings, and cache (`~/.local/share/harbour-tech-music`, `~/.config/*`, `~/.cache/*`).
+
+```bash
+# Complete clean uninstall directly on Sailfish OS (removes app + all user profiles/settings/cache):
+devel-su sh /usr/share/harbour-tech-music/uninstall.sh
+
+# Or from the cloned repository (local or remote over SSH):
+devel-su sh uninstall.sh
+sh uninstall.sh defaultuser@192.168.2.15
+
+# Remove only system files while preserving your login profile and DSP settings:
+devel-su sh /usr/share/harbour-tech-music/uninstall.sh --keep-data
 ```
 
 ## Built with AI & Vibe Coding
