@@ -11,6 +11,7 @@ from typing import Any, Dict, List
 
 TM_DATA = Path.home() / ".local" / "share" / "harbour-tech-music"
 TM_SETTINGS = TM_DATA / "settings.json"
+TM_CHANNEL = TM_DATA / "update_channel"
 TM_SYS = Path("/usr/share/harbour-tech-music")
 
 EQ_PRESETS: Dict[str, List[float]] = {
@@ -68,6 +69,30 @@ def _read_ver() -> str:
     return "0.2.0"
 
 
+def _read_channel() -> str:
+    try:
+        if TM_CHANNEL.is_file():
+            v = TM_CHANNEL.read_text(encoding="utf-8").strip().lower()
+            if v in ("stable", "alpha"):
+                return v
+    except Exception:
+        pass
+    return "stable"
+
+
+def _write_channel(channel: str) -> str:
+    ch = "alpha" if str(channel).strip().lower() == "alpha" else "stable"
+    TM_CHANNEL.parent.mkdir(parents=True, exist_ok=True)
+    TM_CHANNEL.write_text(ch + "\n", encoding="utf-8")
+    meta = TM_DATA / "update_check.json"
+    if meta.is_file():
+        try:
+            meta.unlink()
+        except OSError:
+            pass
+    return ch
+
+
 def _is_bridge_alive() -> bool:
     try:
         with urllib.request.urlopen("http://127.0.0.1:19401/state", timeout=0.4) as r:
@@ -108,6 +133,7 @@ def get_settings() -> Dict[str, Any]:
             cfg["sleepTimerDefaultMin"] = max(5, min(180, int(raw.get("sleepTimerDefaultMin", 30))))
         except Exception:
             pass
+    cfg["updateChannel"] = _read_channel()
     cfg["version"] = _read_ver()
     cfg["running"] = _is_bridge_alive()
     return cfg
@@ -115,9 +141,11 @@ def get_settings() -> Dict[str, Any]:
 
 def save_settings(patch: Dict[str, Any]) -> Dict[str, Any]:
     cur = get_settings()
-    for drop in ("version", "running"):
+    for drop in ("version", "running", "updateChannel"):
         cur.pop(drop, None)
     if isinstance(patch, dict):
+        if "updateChannel" in patch:
+            _write_channel(str(patch["updateChannel"]))
         if "preset" in patch and "eq" not in patch:
             p = str(patch["preset"]).strip().lower()
             if p in EQ_PRESETS:

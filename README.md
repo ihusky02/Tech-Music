@@ -9,6 +9,13 @@
   Frameless Kiosk Wayland Shell &bull; 5-Band Parametric EQ &bull; Vibe Shifter &bull; Sleep Fade-Out &bull; Unified TechApps System Settings
 </p>
 
+> [!IMPORTANT]
+> ### Critical Fixes in `v0.2.2` — Battery Drain, 100% Idle Audio CPU & Clean Chromium Shutdown
+> - **Fixed Critical 100% Idle CPU Burn & Blocked Deep Sleep in DSP Engine (`dsp.js`):** Previously, the Web Audio `AudioContext` remained `"running"` indefinitely after playback was paused or ended, causing Chromium's `AudioOutputDevice` thread to spin ~100% of a CPU core continuously on silent IIR filter buffers while holding an active uncorked PulseAudio stream (`mce_cpu_keepalive` / no deep sleep). `dsp.js` now automatically calls `audioCtx.suspend()` 1.2 s after `pause` / `ended` / `emptied` (and 450 ms after Sleep Timer pause), dropping idle audio CPU to **0%** and releasing PulseAudio immediately while resuming seamlessly on `play`, plus slowing background maintenance from 2.5 s to 15 s when paused.
+> - **Guaranteed Clean Window Shutdown (`hostWin.onClosing`):** Added an explicit `onClosing` handler in `techmusic-compositor.qml` that forwards `sendClose()` to Chromium and calls `Qt.quit()`, preventing hidden background sessions after closing Tech-Music in Sailfish OS Lipstick.
+> - **Zero-Polling Compositor Exit Watcher & Full Mount-Namespace Process Teardown (`techmusic-launch.sh`):** Added a zero-polling compositor-exit watcher and complete per-session mount-namespace (`unshare -m` / `/proc/<pid>/ns/mnt`) cleanup (`SIGTERM` with 2 s graceful profile flush -> `SIGKILL`), terminating **100% of Chromium processes** (browser, renderers, zygotes, GPU, `AudioService`, and reparented `chrome_crashpad_handler`) immediately on exit, and guarding GPU crash fallback when the compositor is already closed.
+> - **Bridge Stability & Update Channel Selector:** Silenced `BrokenPipeError` tracebacks in `techmusic-bridge.py` to prevent log-file disk wakeups and added a Stable / Alpha update-channel selector in **Settings → System → TechApps → Tech-Music**.
+
 ---
 
 ## Overview

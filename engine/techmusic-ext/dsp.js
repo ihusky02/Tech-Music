@@ -38,6 +38,9 @@
   let observedPlayer = null;
   let cachedTitleEl = null;
   let cachedArtistEl = null;
+  let suspendTimer = null;
+  let maintTimer = null;
+  let lastPausedAt = 0;
 
   function postToBridge(type, payload) {
     try {
@@ -408,7 +411,32 @@
     }
   }
 
+  function cancelSuspendAudioCtx() {
+    if (suspendTimer !== null) {
+      clearTimeout(suspendTimer);
+      suspendTimer = null;
+    }
+  }
+
+  function suspendAudioCtxNow() {
+    cancelSuspendAudioCtx();
+    if (!audioCtx || audioCtx.state !== "running") return;
+    const el = (activeMedia && activeMedia.isConnected) ? activeMedia : document.querySelector("video, audio");
+    if (el && !el.paused && !el.ended) return;
+    audioCtx.suspend().catch(() => {});
+  }
+
+  function scheduleSuspendAudioCtx(delayMs) {
+    cancelSuspendAudioCtx();
+    if (!audioCtx || audioCtx.state !== "running") return;
+    suspendTimer = setTimeout(() => {
+      suspendTimer = null;
+      suspendAudioCtxNow();
+    }, Math.max(100, Number(delayMs) || 1200));
+  }
+
   function resumeAudioCtx() {
+    cancelSuspendAudioCtx();
     if (audioCtx && audioCtx.state === "suspended") {
       audioCtx.resume().catch(() => {});
     }
@@ -449,6 +477,8 @@
     if (el && !el.paused) {
       try { el.pause(); } catch (e) {}
     }
+    lastPausedAt = Date.now();
+    scheduleSuspendAudioCtx(450);
     setTimeout(() => {
       cancelSleepFade();
       if (el && el.volume < 0.1) el.volume = 1.0;
@@ -462,11 +492,22 @@
 
     const onPlayStart = () => {
       activeMedia = el;
+      lastPausedAt = 0;
       ensureAudioGraph(el);
       resumeAudioCtx();
       cancelSleepFade();
       applyVibeRate(el);
       reportMediaState(false);
+      scheduleMaintenance(2500);
+    };
+
+    const onPauseOrEnd = () => {
+      lastPausedAt = Date.now();
+      reportMediaState(false);
+      // Suspend Web Audio graph shortly after pause/end so AudioOutputDevice drops to 0% CPU
+      // and PulseAudio releases the active sink-input (allowing Sailfish OS deep sleep).
+      scheduleSuspendAudioCtx(1200);
+      scheduleMaintenance(15000);
     };
 
     el.addEventListener("play", onPlayStart, true);
@@ -475,7 +516,9 @@
       applyVibeRate(el);
       reportMediaState(false);
     }, true);
-    el.addEventListener("pause", () => reportMediaState(false), true);
+    el.addEventListener("pause", onPauseOrEnd, true);
+    el.addEventListener("ended", onPauseOrEnd, true);
+    el.addEventListener("emptied", onPauseOrEnd, true);
     el.addEventListener("ratechange", () => {
       if (!applyingRate) {
         setTimeout(() => applyVibeRate(el), 40);
@@ -484,6 +527,9 @@
 
     if (!el.paused) {
       onPlayStart();
+    } else {
+      lastPausedAt = Date.now();
+      scheduleSuspendAudioCtx(1200);
     }
   }
 
@@ -582,15 +628,35 @@
     checkAdSkip(player);
   }
 
-  // Low-frequency maintenance (2.5s media check, 5s anti-interrupt check -> ~80% less background main-thread wakeups)
+  // Adaptive maintenance: 2.5s while playing, 15s while paused/idle to minimize background wakeups
   let maintTick = 0;
+  function scheduleMaintenance(delayMs) {
+    if (maintTimer !== null) {
+      clearTimeout(maintTimer);
+      maintTimer = null;
+    }
+    maintTimer = setTimeout(runMaintenance, delayMs);
+  }
+
   function runMaintenance() {
+    maintTimer = null;
     maintTick++;
     scanForMedia();
     ensureAdObserver();
     reportMediaState(false);
 
-    if (config.antiInterrupt && (maintTick % 2 === 0)) {
+    const el = (activeMedia && activeMedia.isConnected) ? activeMedia : null;
+    const isPlaying = !!(el && !el.paused && !el.ended);
+
+    // Safety net: never leave AudioContext spinning while no media is playing
+    if (!isPlaying && audioCtx && audioCtx.state === "running") {
+      if (!lastPausedAt) lastPausedAt = Date.now();
+      if (Date.now() - lastPausedAt >= 1500) {
+        suspendAudioCtxNow();
+      }
+    }
+
+    if (isPlaying && config.antiInterrupt && (maintTick % 2 === 0)) {
       const dlg = document.querySelector("ytmusic-you-there-renderer, yt-confirm-dialog-renderer");
       if (dlg && dlg.offsetParent !== null) {
         const confirmBtn = dlg.querySelector("#confirm-button button, yt-button-renderer button, button");
@@ -599,6 +665,8 @@
         }
       }
     }
+
+    scheduleMaintenance(isPlaying ? 2500 : 15000);
   }
 
   function navigateSpaTab(tab) {
@@ -715,7 +783,7 @@
     }
   });
 
-  setInterval(runMaintenance, 2500);
+  scheduleMaintenance(2500);
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", () => {
       applyAudioOnlyClass();

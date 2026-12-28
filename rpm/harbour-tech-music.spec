@@ -4,7 +4,7 @@
 
 Name:       harbour-tech-music
 Summary:    Standalone OLED Sailfish OS Music Client with Audiophile DSP & Vibe Shifter
-Version:    %{?_pkg_version:%{_pkg_version}}%{!?_pkg_version:0.2.1}
+Version:    %{?_pkg_version:%{_pkg_version}}%{!?_pkg_version:0.2.2}
 Release:    1
 License:    GPL-3.0-or-later
 URL:        https://github.com/ihusky02/Tech-Music

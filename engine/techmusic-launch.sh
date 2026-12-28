@@ -33,6 +33,7 @@ CRASH_STATE="${DATA_DIR}/gpu_crash_count"
 EXT_DIR="${DATA_DIR}/ext"
 LOG_FILE="${DATA_DIR}/music_last.log"
 PID_FILE="${DATA_DIR}/run.pids"
+NS_FILE="${DATA_DIR}/run.mntns"
 COMP_QML="${DATA_DIR}/comp-techmusic.qml"
 SOCK_NAME="wayland-techmusic"
 BRIDGE_PORT=19401
@@ -56,6 +57,114 @@ if [ -z "${WAYLAND_DISPLAY:-}" ]; then
         export WAYLAND_DISPLAY
     fi
 fi
+
+kill_chromium_tree() {
+    target_pid="${1:-}"
+    ns_path="${2:-$NS_FILE}"
+    python3 - "$target_pid" "$ns_path" << 'PY' 2>/dev/null || true
+import os, signal, sys, time
+
+raw_pid = sys.argv[1].strip() if len(sys.argv) > 1 else ""
+ns_file = sys.argv[2].strip() if len(sys.argv) > 2 else ""
+root_pid = int(raw_pid) if raw_pid.isdigit() else 0
+my_uid = os.getuid()
+me = os.getpid()
+
+try:
+    self_ns = os.readlink(f"/proc/{me}/ns/mnt")
+except OSError:
+    self_ns = ""
+
+target_ns = ""
+if root_pid > 0:
+    try:
+        ns = os.readlink(f"/proc/{root_pid}/ns/mnt")
+        if ns and ns != self_ns:
+            target_ns = ns
+    except OSError:
+        pass
+if not target_ns and ns_file and os.path.isfile(ns_file):
+    try:
+        ns = open(ns_file, "r", encoding="utf-8").read().strip()
+        if ns and ns != self_ns:
+            target_ns = ns
+    except OSError:
+        pass
+
+def collect_targets():
+    found = set()
+    parent_map = {}
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        pid = int(entry)
+        if pid == me:
+            continue
+        try:
+            if os.stat(f"/proc/{pid}").st_uid != my_uid:
+                continue
+        except OSError:
+            continue
+        if target_ns:
+            try:
+                if os.readlink(f"/proc/{pid}/ns/mnt") == target_ns:
+                    found.add(pid)
+            except OSError:
+                pass
+        if root_pid > 0:
+            try:
+                for line in open(f"/proc/{pid}/status", "r", encoding="utf-8", errors="ignore"):
+                    if line.startswith("PPid:"):
+                        parent_map[pid] = int(line.split()[1])
+                        break
+            except OSError:
+                pass
+    if root_pid > 0:
+        if os.path.isdir(f"/proc/{root_pid}"):
+            found.add(root_pid)
+        children_of = {}
+        for p, pp in parent_map.items():
+            children_of.setdefault(pp, []).append(p)
+        stack = [root_pid]
+        while stack:
+            cur = stack.pop()
+            for ch in children_of.get(cur, ()):
+                if ch not in found:
+                    found.add(ch)
+                    stack.append(ch)
+    return found
+
+targets = collect_targets()
+if not targets:
+    sys.exit(0)
+
+# Ask Chromium browser process first for clean profile flush, then entire mount namespace
+if root_pid in targets:
+    try:
+        os.kill(root_pid, signal.SIGTERM)
+    except OSError:
+        pass
+for pid in list(targets):
+    if pid != root_pid:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+
+deadline = time.monotonic() + 2.0
+while time.monotonic() < deadline:
+    alive = collect_targets()
+    if not alive:
+        sys.exit(0)
+    time.sleep(0.1)
+
+for pid in collect_targets():
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except OSError:
+        pass
+PY
+}
 
 # If Tech-Music is ALREADY running, raise its existing window immediately without interrupting playback!
 if [ -f "$PID_FILE" ]; then
@@ -82,6 +191,8 @@ PY
         fi
     fi
 
+    OLD_CHROME="$(sed -n '4p' "$PID_FILE" 2>/dev/null || true)"
+    kill_chromium_tree "$OLD_CHROME" "$NS_FILE"
     while IFS= read -r old_pid; do
         if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
             kill "$old_pid" 2>/dev/null || true
@@ -93,7 +204,7 @@ PY
             kill -9 "$old_pid" 2>/dev/null || true
         fi
     done < "$PID_FILE"
-    rm -f "$PID_FILE"
+    rm -f "$PID_FILE" "$NS_FILE"
 fi
 
 # Single consolidated fast Python bootstrap (replaces 5 sequential Python startups):
@@ -397,18 +508,34 @@ rm -f "${USER_DATA_HOST}/SingletonLock" "${USER_DATA_HOST}/SingletonCookie" "${U
 rm -f "${HOST_XDG_RT}/${SOCK_NAME}" "${HOST_XDG_RT}/${SOCK_NAME}.lock" 2>/dev/null || true
 
 COMPOSITOR_PID=""
+COMP_WATCHER_PID=""
 BRIDGE_PID=""
 CHROME_PID=""
+COMP_PID_TMP="${DATA_DIR}/.comp-pid-$$"
+CLEANUP_DONE=0
+LAUNCHER_PID="$$"
 
 cleanup() {
-    [ -n "$CHROME_PID" ] && kill "$CHROME_PID" 2>/dev/null || true
-    [ -n "$BRIDGE_PID" ] && kill "$BRIDGE_PID" 2>/dev/null || true
-    [ -n "$COMPOSITOR_PID" ] && kill "$COMPOSITOR_PID" 2>/dev/null || true
+    [ "$CLEANUP_DONE" = "1" ] && return 0
+    CLEANUP_DONE=1
+    trap - EXIT INT TERM HUP
+    kill_chromium_tree "$CHROME_PID" "$NS_FILE"
+    if [ -n "$BRIDGE_PID" ]; then
+        kill "$BRIDGE_PID" 2>/dev/null || true
+    fi
+    if [ -n "$COMPOSITOR_PID" ]; then
+        kill "$COMPOSITOR_PID" 2>/dev/null || true
+    fi
+    if [ -n "$COMP_WATCHER_PID" ]; then
+        kill "$COMP_WATCHER_PID" 2>/dev/null || true
+    fi
+    rm -f "$COMP_PID_TMP" 2>/dev/null || true
     if [ -f "$PID_FILE" ] && grep -qx "$$" "$PID_FILE" 2>/dev/null; then
-        rm -f "$PID_FILE" "${HOST_XDG_RT}/${SOCK_NAME}" "${HOST_XDG_RT}/${SOCK_NAME}.lock" 2>/dev/null || true
+        rm -f "$PID_FILE" "$NS_FILE" "${HOST_XDG_RT}/${SOCK_NAME}" "${HOST_XDG_RT}/${SOCK_NAME}.lock" 2>/dev/null || true
     fi
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'cleanup; exit 0' INT TERM HUP
 
 # Start local loopback bridge
 python3 "${SCRIPT_DIR}/techmusic-bridge.py" "$BRIDGE_PORT" >>"$LOG_FILE" 2>&1 &
@@ -419,20 +546,39 @@ QML_VIEW_BIN="/opt/qt5/bin/qmlscene"
 
 OPT_QT5_QML="/opt/qt5/lib64/qt5/qml"
 [ -d "$OPT_QT5_QML" ] || OPT_QT5_QML="/opt/qt5/lib/qt5/qml"
-env -u QMLSCENE_DEVICE -u QT_QUICK_BACKEND -u QT_IM_MODULE \
-    -u QT_WAYLAND_RESIZE_AFTER_SWAP -u QT_WAYLAND_COMPOSITOR_NO_THROTTLE \
-    LD_LIBRARY_PATH="/opt/qt5/lib64:/opt/qt5/lib:${LD_LIBRARY_PATH:-}" \
-    QML2_IMPORT_PATH="/opt/qt5/lib64/qt5/qml:/opt/qt5/lib/qt5/qml:/opt/qt5/qml" \
-    QT_PLUGIN_PATH="/opt/qt5/lib64/qt5/plugins:/opt/qt5/lib/qt5/plugins:/opt/qt5/plugins" \
-    QT_LOGGING_RULES="*.debug=false;qt.network.ssl.warning=false" \
-    QT_BEARER_POLL_TIMEOUT="600000" \
-    QSG_RENDER_LOOP="basic" \
-    QT_QPA_PLATFORM="wayland" \
-    QT_WAYLAND_SHELL_INTEGRATION="wl-shell" \
-    QT_WAYLAND_DISABLE_WINDOWDECORATION="1" \
-    WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-../../display/wayland-0}" \
-    "$QML_VIEW_BIN" -I "$OPT_QT5_QML" "$COMP_QML" >>"$LOG_FILE" 2>&1 &
-COMPOSITOR_PID=$!
+rm -f "$COMP_PID_TMP"
+(
+    env -u QMLSCENE_DEVICE -u QT_QUICK_BACKEND -u QT_IM_MODULE \
+        -u QT_WAYLAND_RESIZE_AFTER_SWAP -u QT_WAYLAND_COMPOSITOR_NO_THROTTLE \
+        LD_LIBRARY_PATH="/opt/qt5/lib64:/opt/qt5/lib:${LD_LIBRARY_PATH:-}" \
+        QML2_IMPORT_PATH="/opt/qt5/lib64/qt5/qml:/opt/qt5/lib/qt5/qml:/opt/qt5/qml" \
+        QT_PLUGIN_PATH="/opt/qt5/lib64/qt5/plugins:/opt/qt5/lib/qt5/plugins:/opt/qt5/plugins" \
+        QT_LOGGING_RULES="*.debug=false;qt.network.ssl.warning=false" \
+        QT_BEARER_POLL_TIMEOUT="600000" \
+        QSG_RENDER_LOOP="basic" \
+        QT_QPA_PLATFORM="wayland" \
+        QT_WAYLAND_SHELL_INTEGRATION="wl-shell" \
+        QT_WAYLAND_DISABLE_WINDOWDECORATION="1" \
+        WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-../../display/wayland-0}" \
+        "$QML_VIEW_BIN" -I "$OPT_QT5_QML" "$COMP_QML" >>"$LOG_FILE" 2>&1 &
+    c_pid=$!
+    printf "%s\n" "$c_pid" > "$COMP_PID_TMP"
+    wait "$c_pid" 2>/dev/null || true
+    # Zero-polling teardown trigger: as soon as the Sailfish OS compositor exits, terminate launcher & Chromium
+    kill -TERM "$LAUNCHER_PID" 2>/dev/null || true
+) &
+COMP_WATCHER_PID=$!
+
+i=0
+while [ "$i" -lt 100 ]; do
+    if [ -s "$COMP_PID_TMP" ]; then
+        COMPOSITOR_PID="$(cat "$COMP_PID_TMP" 2>/dev/null || true)"
+        [ -n "$COMPOSITOR_PID" ] && break
+    fi
+    sleep 0.02
+    i=$((i + 1))
+done
+rm -f "$COMP_PID_TMP" 2>/dev/null || true
 printf "%s\n%s\n%s\n" "$$" "$COMPOSITOR_PID" "$BRIDGE_PID" > "$PID_FILE"
 
 # High-resolution wait (30ms ticks instead of 250ms) so Chromium launches immediately on socket creation
@@ -586,8 +732,24 @@ run_chromium_once() {
     ' _ "$ROOTFS" "$HOST_XDG_RT" "$USER_DATA_HOST" "$SOCK_NAME" "$EXT_DIR" "$USE_PIVOT" "$WIDEVINE_MOUNT_HOST" "$RESOLVED_POSIX_LOCALE" "$RESOLVED_LANGUAGE_ENV" "$@" >>"$LOG_FILE" 2>&1 &
     CHROME_PID=$!
     printf "%s\n" "$CHROME_PID" >> "$PID_FILE"
+    rm -f "$NS_FILE"
+    (
+        self_ns="$(readlink "/proc/${LAUNCHER_PID}/ns/mnt" 2>/dev/null || true)"
+        n=0
+        while [ "$n" -lt 40 ]; do
+            c_ns="$(readlink "/proc/${CHROME_PID}/ns/mnt" 2>/dev/null || true)"
+            if [ -n "$c_ns" ] && [ "$c_ns" != "$self_ns" ]; then
+                printf "%s\n" "$c_ns" > "$NS_FILE"
+                break
+            fi
+            kill -0 "$CHROME_PID" 2>/dev/null || break
+            sleep 0.05
+            n=$((n + 1))
+        done
+    ) &
     wait "$CHROME_PID"
     local_rc=$?
+    kill_chromium_tree "$CHROME_PID" "$NS_FILE"
     CHROME_PID=""
     return "$local_rc"
 }
@@ -599,12 +761,12 @@ RC=$?
 set -e
 ELAPSED=$(( $(date +%s) - START_TS ))
 
-# Automatic GPU crash recovery: if Chromium exits quickly (<6s), step down cleanly
-if [ "$RC" -ne 0 ] && [ "$ELAPSED" -lt 6 ]; then
+# Automatic GPU crash recovery: ONLY step down if the compositor window is STILL alive!
+if [ "$RC" -ne 0 ] && [ "$ELAPSED" -lt 6 ] && [ -n "$COMPOSITOR_PID" ] && kill -0 "$COMPOSITOR_PID" 2>/dev/null; then
     if [ "$RESOLVED_GPU" = "accelerated" ]; then
         echo "Tech-Music: accelerated GPU exited early (rc=$RC, ${ELAPSED}s); falling back to safe_gles" >>"$LOG_FILE"
         echo "1" > "$CRASH_STATE"
-        run_chromium_once "safe_gles" || run_chromium_once "software"
+        run_chromium_once "safe_gles" || { [ -n "$COMPOSITOR_PID" ] && kill -0 "$COMPOSITOR_PID" 2>/dev/null && run_chromium_once "software"; }
     elif [ "$RESOLVED_GPU" = "safe_gles" ]; then
         echo "Tech-Music: safe_gles exited early (rc=$RC, ${ELAPSED}s); falling back to software" >>"$LOG_FILE"
         echo "2" > "$CRASH_STATE"
