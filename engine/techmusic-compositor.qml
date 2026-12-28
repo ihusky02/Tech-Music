@@ -302,6 +302,14 @@ WaylandCompositor {
 
             Component.onCompleted: showFullScreen()
 
+            onClosing: {
+                close.accepted = true
+                if (compositor.activeToplevel) {
+                    try { compositor.activeToplevel.sendClose() } catch (e) {}
+                }
+                Qt.quit()
+            }
+
             readonly property int s: Math.max(1, compositor.uiScale)
             readonly property int tabBarHeight: Math.round(58 * s)
             readonly property int inputDockHeight: compositor.webInputOpen ? Math.round(44 * s) : 0

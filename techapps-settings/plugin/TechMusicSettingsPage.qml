@@ -22,6 +22,7 @@ Page {
         "adSkip": true,
         "gpuMode": "auto",
         "sleepTimerDefaultMin": 30,
+        "updateChannel": "stable",
         "version": "0.2.0",
         "running": false
     })
@@ -67,6 +68,7 @@ Page {
         vibeCombo.currentIndex = indexOfId(vibeList, cfg.vibeMode)
         presetCombo.currentIndex = indexOfId(presetList, cfg.preset)
         gpuCombo.currentIndex = indexOfId(gpuList, cfg.gpuMode)
+        chCombo.currentIndex = cfg.updateChannel === "alpha" ? 1 : 0
     }
 
     function savePatch(patch) {
@@ -259,6 +261,19 @@ Page {
                             onClicked: page.savePatch({ "gpuMode": modelData.id })
                         }
                     }
+                }
+            }
+
+            SectionHeader {
+                text: page.t("Aktualizacje", "Updates")
+            }
+
+            ComboBox {
+                id: chCombo
+                label: page.t("Kanał aktualizacji", "Update Channel")
+                menu: ContextMenu {
+                    MenuItem { text: "Stable"; onClicked: page.savePatch({ "updateChannel": "stable" }) }
+                    MenuItem { text: "Alpha";  onClicked: page.savePatch({ "updateChannel": "alpha" }) }
                 }
             }
 

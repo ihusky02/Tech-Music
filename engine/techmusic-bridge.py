@@ -529,7 +529,10 @@ def make_handler(ctrl: MusicControlState):
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
             self.send_header("Access-Control-Allow-Headers", "Content-Type")
             self.end_headers()
-            self.wfile.write(raw)
+            try:
+                self.wfile.write(raw)
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
 
         def _read_json(self) -> Dict[str, Any]:
             n = int(self.headers.get("Content-Length") or "0")
